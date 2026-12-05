@@ -1,0 +1,107 @@
+"""Opens the real window and saves a PNG of every page in every theme (run on CI runners).
+usage: python tests/helpers/screenshots.py OUT_DIR"""
+import os, sys, time
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+import tkinter as tk
+from PIL import ImageGrab
+from equatype_desktop import grid as G, settings as S
+from equatype_desktop.app import KeyboardApp
+from tests.fakes import FakeDoc
+
+out = sys.argv[1]
+os.makedirs(out, exist_ok=True)
+tag = sys.platform.replace("darwin", "mac").replace("win32", "windows").replace("linux", "linux")
+root = None
+
+
+def shot(name):
+    root.update_idletasks(); root.update()
+    time.sleep(0.4)
+    root.update()
+    img = ImageGrab.grab()
+    scale = img.width / max(1, root.winfo_screenwidth())
+    x, y = root.winfo_rootx(), root.winfo_rooty()
+    w, h = root.winfo_width(), root.winfo_height()
+    box = tuple(int(v * scale) for v in (max(0, x - 12), max(0, y - 40), x + w + 12, y + h + 12))
+    img.crop(box).save(os.path.join(out, "%s_%s.png" % (tag, name)))
+    print("saved", name, img.size, box, flush=True)
+
+
+from equatype_desktop.app import enable_dpi_awareness
+enable_dpi_awareness()
+root = tk.Tk()          # one window for the whole run: a second tk.Tk() crashes Tk on macOS
+root.geometry("+80+80")
+
+
+def new_app(theme, **kw):
+    for w in root.winfo_children():
+        w.destroy()
+    settings = S.Settings(mode=kw.pop("mode", "word"), theme=theme, **kw)
+    doc = FakeDoc()
+    app = KeyboardApp(root, sender=doc, settings=settings, start_observer=False, poll=False,
+                      save=lambda s: True)
+    return app, doc
+
+
+def key(app, label):
+    return next(w for c, w in app.cells if c.label == label)
+
+
+def press_hold(app, label):
+    """Press a key and keep it down, as a finger would, so the shot shows the pop bubble."""
+    w = key(app, label)
+    w.event_generate("<ButtonPress-1>")
+    root.update()
+    return w
+
+
+def release(w):
+    w.event_generate("<ButtonRelease-1>")
+    root.update()
+
+
+for theme in ("light", "dark", "amoled"):
+    app, doc = new_app(theme)
+    for p in (range(len(G.PAGE_NAMES)) if theme == "light" else (0, 2, 5)):
+        app.show_page(p)
+        shot("%s_page%d" % (theme, p))
+    app._stop = True
+
+for theme in ("light", "dark"):
+    app, doc = new_app(theme)
+    app.show_page(0)
+    w = press_hold(app, "7")
+    shot("%s_pressed_bubble" % theme)
+    release(w)
+    app.cv.event_generate("<Motion>", x=key(app, "8").cx, y=key(app, "8").cy)
+    root.update()
+    shot("%s_hover" % theme)
+    app.cv.event_generate("<Leave>")
+    # an empty fraction box is waiting: the next key lights up
+    app.press(next(c for c, _ in app.cells if c.label == "a/b"))
+    shot("%s_next_lit" % theme)
+    app._stop = True
+
+app, doc = new_app("light", mode="plain")
+app.show_page(0)
+app.ctl.typer.script = 1
+app.refresh_next()
+shot("plain_script_next")
+app._stop = True
+
+for name, page, extra in (("formulas", G.FORMULAS_PAGE, {}), ("matrix_picker", G.MATSIZE_PAGE, {}),
+                          ("chemistry", G.CHEM_PAGE, {})):
+    app, doc = new_app("light", **extra)
+    app.show_page(page)
+    shot(name)
+    app._stop = True
+
+app, doc = new_app("dark", height="large")
+app.show_page(2)
+shot("dark_large_page2")
+app._stop = True
+app, doc = new_app("light", height="small", width=700)
+app.show_page(0)
+shot("light_small_narrow")
+app._stop = True
+root.destroy()

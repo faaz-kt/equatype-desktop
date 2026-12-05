@@ -1,0 +1,225 @@
+"""Tests for the window's geometry, colours, next-key state and async sender (no Tk needed)."""
+import os, random, sys, threading, time
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import pytest
+from equatype_desktop import engine as EN, grid as G, ui_layout as U
+from equatype_desktop.controller import Controller
+from equatype_desktop.settings import Settings
+from equatype_desktop.sendq import AsyncSender
+from tests import oracle
+from tests.fakes import FakeDoc
+
+
+# ---- geometry ----------------------------------------------------------------------------
+def test_row_rects_fill_the_width_exactly_and_follow_weights():
+    rects = U.row_rects(8, 800, 100, [1, 1, 2], 50, 6)
+    assert rects[0][0] == 8 and rects[-1][2] == 808
+    widths = [r[2] - r[0] for r in rects]
+    assert abs(widths[2] - 2 * widths[0]) <= 2
+    assert all(rects[i][2] + 6 == rects[i + 1][0] or abs(rects[i][2] + 6 - rects[i + 1][0]) <= 1
+               for i in range(2))
+    assert all(r[1] == 100 and r[3] == 150 for r in rects)
+
+
+def test_row_rects_one_key_and_stretching():
+    assert U.row_rects(0, 300, 0, [1], 40, 5) == [(0, 0, 300, 40)]
+    narrow, wide = U.row_rects(0, 400, 0, [1, 1], 40, 5), U.row_rects(0, 800, 0, [1, 1], 40, 5)
+    assert wide[0][2] > narrow[0][2]
+
+
+def test_round_points_stay_in_the_rectangle_and_clamp_the_radius():
+    pts = U.round_points(10, 20, 110, 70, 9)
+    xs, ys = pts[0::2], pts[1::2]
+    assert min(xs) == 10 and max(xs) == 110 and min(ys) == 20 and max(ys) == 70
+    tiny = U.round_points(0, 0, 10, 10, 99)           # radius larger than the key: clamped
+    assert min(tiny[0::2]) == 0 and max(tiny[0::2]) == 10
+
+
+def test_hit_test_picks_topmost_and_none_outside():
+    rects = [(0, 0, 10, 10), (5, 5, 20, 20)]
+    assert U.hit_test(rects, 7, 7) == 1 and U.hit_test(rects, 2, 2) == 0
+    assert U.hit_test(rects, 50, 50) is None and U.hit_test(rects, 10, 2) is None
+
+
+def test_bubble_stays_inside_the_canvas_and_above_the_key():
+    for kx in (0, 100, 780):
+        key = (kx, 200, kx + 60, 250)
+        b = U.bubble_rect(key, 40, 840, 50, 5, 8)
+        assert 2 <= b[0] and b[2] <= 840 - 2 + 0 and b[3] <= key[1] and b[1] >= 0
+        assert b[2] - b[0] >= 60
+    top = U.bubble_rect((100, 5, 160, 55), 20, 840, 50, 5, 8)    # no room above: pushed down, in view
+    assert top[1] == 0
+
+
+def test_metrics_scale_and_content_height_grows_with_rows_and_units():
+    m1, m2 = U.Metrics("medium", 1.0), U.Metrics("medium", 2.0)
+    assert m2.key_h == 2 * m1.key_h and m2.width == 2 * m1.width
+    assert U.Metrics("large").key_h > U.Metrics("medium").key_h > U.Metrics("small").key_h
+    assert m1.content_height(6) > m1.content_height(5)
+    assert m1.content_height(5, units=True) > m1.content_height(5)
+
+
+def test_dpi_scale_never_below_one():
+    assert U.scale_for_dpi(96) == 1.0 and U.scale_for_dpi(72) == 1.0
+    assert U.scale_for_dpi(192) == 2.0 and U.scale_for_dpi(1000) == 4.0
+
+
+# ---- colours -----------------------------------------------------------------------------
+def test_mix_and_key_fill():
+    assert U.mix("#000000", "#ffffff", 0.5) == "#808080"
+    assert U.mix("#102030", "#102030", 0.7) == "#102030"
+    base = "#ffffff"
+    assert U.key_fill(base, "#000000") == base
+    assert U.key_fill(base, "#000000", pressed=True) != U.key_fill(base, "#000000", hover=True) != base
+
+
+@pytest.mark.parametrize("theme", sorted(G.THEME_COLORS))
+def test_theme_text_is_readable(theme):
+    c = G.THEME_COLORS[theme]
+    for bg in ("key", "fn", "ctrl", "bg"):
+        assert U.contrast(c["text"], c[bg]) >= 4.5, (theme, bg)
+    assert U.contrast(c["accent_text"], c["accent"]) >= 4.5
+    assert U.contrast(c["hint"], c["bg"]) >= 3.5
+    # the pressed look must differ from the resting look for every key colour
+    for k in ("key", "fn", "ctrl", "accent"):
+        assert U.key_fill(c[k], c["text"], pressed=True) != c[k]
+
+
+def test_key_colours_are_distinct_in_every_theme():
+    for name, c in G.THEME_COLORS.items():
+        assert len({c["key"], c["fn"], c["ctrl"], c["accent"]}) == 4, name
+
+
+# ---- fonts -------------------------------------------------------------------------------
+def test_pick_family_prefers_in_order_and_falls_back_to_none():
+    assert U.pick_family("win32", ["Cambria Math", "Segoe UI Symbol"], "key") == "Segoe UI Symbol"
+    assert U.pick_family("win32", ["Cambria Math"], "key") == "Cambria Math"
+    assert U.pick_family("darwin", ["Apple Symbols", "Arial"], "key") == "Apple Symbols"
+    assert U.pick_family("linux", ["DejaVu Sans"], "ui") == "DejaVu Sans"
+    assert U.pick_family("linux", ["Comic Sans"], "ui") is None
+    assert U.pick_family("linux", ["dejavu sans"], "key") == "dejavu sans"        # case-insensitive
+
+
+# ---- the next key's state ---------------------------------------------------------------
+def test_next_state_cases():
+    assert EN.next_state("") == EN.NEXT_IDLE
+    assert EN.next_state(")/()") == EN.NEXT_BOX          # an empty box waits ahead
+    assert EN.next_state("2)") == EN.NEXT_OUT            # inside a box with something in it
+    assert EN.next_state("abc") == EN.NEXT_IDLE
+    assert EN.next_state("\nmore") == EN.NEXT_IDLE
+    assert EN.next_state("→∞ x", True) == EN.NEXT_BOX
+
+
+def ctl(mode):
+    doc = FakeDoc()
+    c = Controller(doc, Settings(mode=mode))
+    return c, doc
+
+
+def press_label(c, label):
+    for _, row in enumerate(c.rows()):
+        for cell in row:
+            if cell.label == label:
+                c.press(cell)
+                return
+    raise KeyError(label)
+
+
+def test_controller_next_lights_up_for_a_fraction_in_word_and_goes_idle():
+    c, doc = ctl("word")
+    assert c.next_state() == EN.NEXT_IDLE
+    press_label(c, "a/b")
+    assert c.next_state() == EN.NEXT_OUT or c.next_state() == EN.NEXT_BOX
+    assert c.next_state() != EN.NEXT_IDLE
+    for _ in range(4):
+        c.typer.next()
+    assert c.next_state() == EN.NEXT_IDLE
+
+
+def test_controller_next_shows_script_suffix_in_plain_text():
+    c, doc = ctl("plain")
+    assert c.next_suffix() == ""
+    press_label(c, "xⁿ")
+    assert c.next_suffix() == " ⁿ" and c.next_state() == EN.NEXT_OUT
+    c.typer.next()
+    assert c.next_suffix() == "" and c.next_state() == EN.NEXT_IDLE
+    press_label(c, "xₙ")
+    assert c.next_suffix() == " ₙ"
+
+
+def test_controller_next_state_in_latex_mode():
+    c, doc = ctl("latex")
+    press_label(c, "a/b")
+    assert c.next_state() != EN.NEXT_IDLE
+
+
+@pytest.mark.skipif(not oracle.HAVE, reason="Java oracle not built")
+def test_next_state_matches_android():
+    rnd = random.Random(11)
+    alphabet = list("()[]{}|‖⌊⌋⟨⟩┤&@¦,/∣→∞ ∂ⅆdx12a;\n") + ["■(", "_(", "^("]
+    lines = []
+    for _ in range(3000):
+        text = rnd.random() < 0.5
+        s = "".join(rnd.choice(alphabet) for _ in range(rnd.randint(0, 12)))
+        lines.append(("1" if text else "0") + "\t" + s.replace("\n", " ") if rnd.random() < 0.9
+                     else ("1" if text else "0") + "\t" + s.split("\n")[0])
+    got = oracle.server("NextStateServer", lines)
+    for ln, g in zip(lines, got):
+        text, after = ln.split("\t", 1)
+        assert EN.next_state(after, text == "1") == int(g), ln
+
+
+# ---- the async sender --------------------------------------------------------------------
+def test_async_sender_keeps_order_and_flushes():
+    doc = FakeDoc()
+    a = AsyncSender(doc)
+    for i in range(200):
+        a.text(str(i % 10))
+        if i % 7 == 0:
+            a.key("left", 1)
+    assert a.flush(5)
+    assert len(doc.log) == 200 + 29
+    assert doc.log[0] == ("text", "0") and doc.log[1] == ("key", "left", 1)
+    assert not a.errors
+    a.close()
+
+
+def test_async_sender_does_not_block_the_caller():
+    gate = threading.Event()
+
+    class Slow:
+        busy_until = 0.0
+        def text(self, s):
+            gate.wait(2)
+    a = AsyncSender(Slow())
+    t0 = time.time()
+    a.text("x")
+    assert time.time() - t0 < 0.5                      # returned at once while the send waits
+    assert a.busy_until > time.monotonic()             # the key watcher must ignore the pending send
+    gate.set()
+    assert a.flush(3)
+    a.close()
+
+
+def test_async_sender_survives_a_failing_send_and_missing_methods():
+    class Bad:
+        def text(self, s):
+            raise RuntimeError("blocked")
+    a = AsyncSender(Bad())
+    a.text("a"); a.equation_build(); a.text("b")
+    assert a.flush(3) and len(a.errors) == 2
+    a.close()
+
+
+def test_controller_with_async_sender_types_the_same_text():
+    doc = FakeDoc()
+    a = AsyncSender(doc)
+    c = Controller(a, Settings(mode="word"))
+    press_label(c, "a/b")
+    assert a.flush(3)
+    doc.text("1")                                      # typed on the physical keyboard
+    c.typer.eq.saw_text("1")
+    c.typer.next()
+    assert a.flush(3)
+    assert doc.value == "(1)/()" and doc.after == ")"
+    a.close()

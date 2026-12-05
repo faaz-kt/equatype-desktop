@@ -1,0 +1,75 @@
+name: Build apps
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install build tools
+        run: python -m pip install pyinstaller pynput
+      - name: Build
+        run: python -m PyInstaller --noconfirm equatype_desktop.spec
+      - name: Smoke test (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath dist/EquaType.exe -PassThru
+          Start-Sleep -Seconds 6
+          if ($p.HasExited) { Write-Error "EquaType.exe exited early with code $($p.ExitCode)"; exit 1 }
+          Write-Host "EquaType.exe alive after 6 s (pid $($p.Id))"
+          Stop-Process -Id $p.Id -Force
+      - name: Smoke test (Mac)
+        if: runner.os == 'macOS'
+        run: |
+          dist/EquaType.app/Contents/MacOS/EquaType &
+          pid=$!
+          sleep 6
+          if ! kill -0 $pid 2>/dev/null; then echo "EquaType exited early"; exit 1; fi
+          echo "EquaType alive after 6 s (pid $pid)"
+          kill $pid
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Compress-Archive -Path dist/EquaType.exe -DestinationPath EquaType-windows.zip
+      - name: Package (Mac)
+        if: runner.os == 'macOS'
+        run: cd dist && ditto -c -k --sequesterRsrc --keepParent EquaType.app ../EquaType-mac.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EquaType-${{ runner.os }}
+          path: EquaType-*.zip
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - name: Publish pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          ls -l out
+          gh release delete preview --cleanup-tag -y || true
+          gh release create preview out/*.zip --prerelease --target "${{ github.sha }}" \
+            --title "EquaType preview" \
+            --notes "Preview builds (unsigned). Windows: unzip, run EquaType.exe (SmartScreen: More info, Run anyway). Mac: unzip, right-click EquaType.app, Open (Gatekeeper), then allow Accessibility in System Settings, Privacy and Security. Built from ${{ github.sha }}."
+          gh release view preview --json assets --jq '.assets[]|"\(.name) \(.size)"'

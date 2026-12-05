@@ -1,0 +1,44 @@
+name: Screenshots
+permissions:
+  contents: write
+on:
+  workflow_dispatch:
+jobs:
+  shots:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      PYTHONUTF8: '1'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install pillow
+      - name: Linux screen tools
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y xvfb python3-tk
+      - name: Screenshots (Linux)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a -s "-screen 0 1600x900x24" python tests/helpers/screenshots.py shots
+      - name: Screenshots (Windows, Mac)
+        if: runner.os != 'Linux'
+        run: python tests/helpers/screenshots.py shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shots-${{ matrix.os }}
+          path: shots
+      - name: Publish PNGs to a branch (so they can be fetched with git)
+        if: always()
+        run: |
+          mkdir -p /tmp/out && cp shots/*.png /tmp/out/ 2>/dev/null || true
+          cd /tmp/out && git init -q && git config user.name ci && git config user.email ci@example.com
+          git add -A && git commit -q -m "shots ${{ matrix.os }}" || exit 0
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" HEAD:refs/heads/shots-out-${{ matrix.os }}

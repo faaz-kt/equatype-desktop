@@ -1,0 +1,59 @@
+name: Real typing test
+
+# Real pynput typing into a real Tk text box on Windows, macOS and Linux (xvfb).
+# Rows the runner cannot deliver are reported BLOCKED with the reason, never PASS.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  inject:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    env:
+      PYTHONUTF8: '1'
+      PYTHONIOENCODING: utf-8
+      INJECT_REPEAT: '3'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: "Linux: X server and Tk"
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y xvfb tk
+      - name: Install pynput
+        run: python -m pip install pynput pytest
+      - name: Show what Tk and pynput are
+        run: |
+          python -c "import tkinter; print('tk', tkinter.TkVersion)"
+          python -c "import pynput; print('pynput', pynput.__file__)" || true
+      - name: Run the injection test
+        id: run
+        run: |
+          mkdir -p inject-out
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            xvfb-run -a -s "-screen 0 1280x800x24" python -u tests/inject/runner.py inject-out
+          else
+            python -u tests/inject/runner.py inject-out
+          fi
+      - name: Table in the job summary
+        if: always()
+        run: |
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          cat inject-out/table.txt >> "$GITHUB_STEP_SUMMARY" || echo "no table written" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: inject-${{ runner.os }}
+          path: inject-out
