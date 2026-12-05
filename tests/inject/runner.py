@@ -83,10 +83,16 @@ class Hub:
     def __init__(self, keyboard):
         self.seen = []
         self.target = None
-        self.listener = keyboard.Listener(on_press=self.press, on_release=self.release)
+        self.layer_hook = None                         # set by the maths layer rows (Windows)
+        kw = {"win32_event_filter": self.filter} if sys.platform.startswith("win") else {}
+        self.listener = keyboard.Listener(on_press=self.press, on_release=self.release, **kw)
         self.listener.daemon = True
         self.listener.start()
         time.sleep(0.8)
+
+    def filter(self, msg, data):
+        h = self.layer_hook
+        return True if h is None else h.win_filter(msg, data)
 
     def press(self, key):
         self.seen.append(key)
@@ -203,7 +209,103 @@ def main():
                      "got": first_bad, "detail": "%d/%d runs matched" % (passed, repeat)})
     if can_send and pre["listen"][0] == "PASS":
         rows.append(own_keys_row(tmp, kb, hub))
+    for name, steps, want in LAYER_ROWS:
+        if not sys.platform.startswith("win"):
+            rows.append({"name": name, "status": "BLOCKED", "detail": "Windows only (the hook that hides keys)"})
+        elif not (can_send and pre["listen"][0] == "PASS"):
+            rows.append({"name": name, "status": "BLOCKED", "detail": "synthetic input is not delivered here"})
+        else:
+            say("layer: %s" % name)
+            rows.append(layer_row(tmp, kb, hub, name, steps, want()))
     return finish(rows, outdir)
+
+
+# ------------------------------------------------------------------ the maths layer (Windows)
+
+def _layer_expected(signs_and_text):
+    """What the box must hold: ('sign', out) is the layer typing out, ('text', s) the user's
+    own keys, 'NEXT' the next key."""
+    doc = FakeDoc()
+    ty = Typer(doc, "word")
+    for st in signs_and_text:
+        if st == "NEXT":
+            ty.next()
+        elif st[0] == "sign":
+            ty.type_out(st[1])
+        else:
+            for ch in st[1]:
+                doc.text(ch); ty.saw_text(ch)
+    return doc.value
+
+
+# Each row starts with the layer off and turns it on with the real hotkey (Ctrl+Shift+Y).
+# Shift is held through the sign (the second sign of a key): the Left arrows that put the
+# cursor in the first box must not become Shift+Left (a selection the next key would replace).
+LAYER_ROWS = [
+    ("maths layer: Shift+S (sum) with Shift held, then 1 ] 2",
+     [("chord",), ("down", "shift_l"), ("tap", "s"), ("up", "shift_l"), ("tap", "1"), ("tap", "]"), ("tap", "2")],
+     lambda: _layer_expected([("sign", "∑_(⁁)^()"), ("text", "1"), "NEXT", ("text", "2")])),
+    ("maths layer: Shift+L (lim) then Shift+A while Shift stays held, then x (xi)",
+     [("chord",), ("down", "shift_l"), ("tap", "l"), ("tap", "a"), ("up", "shift_l"), ("tap", "x")],
+     lambda: _layer_expected([("sign", "lim_(⁁→)"), ("sign", "∀"), ("sign", "ξ")])),
+    ("maths layer: a and 1 with the layer on, b with it off",
+     [("chord",), ("tap", "a"), ("tap", "1"), ("chord",), ("tap", "b")],
+     lambda: _layer_expected([("sign", "α"), ("text", "1"), ("text", "b")])),
+]
+
+
+def layer_row(tmp, kb, hub, name, steps, want):
+    from equatype_desktop import layermap as LM
+    from equatype_desktop.layer import LayerCore
+    from equatype_desktop.layer_hook import LayerHook
+    from equatype_desktop.output import Sender, Observer
+    from equatype_desktop.sendq import AsyncSender
+    try:
+        box = Box(tmp, "layer%d" % abs(hash(name)))
+        inner = Sender()
+        sender = AsyncSender(inner)                    # as in the app
+        ty = Typer(sender, "word")
+        obs = Observer(ty, sender)
+        obs.start_worker()
+        core = LayerCore(LM.load(), ty, send=sender, suppressing=True,
+                         next_open=lambda: ty.eq.after != "", submit=obs.call_later)
+        hook = LayerHook(core, platform=sys.platform, is_ours=obs._ours)
+        hook.attach(hub.listener)
+        inner.physical_shift = hook.physical_shift
+        hook.shift_lifted = lambda: inner.shift_lifted
+        obs.layer_hook = hook
+        hub.layer_hook, hub.target = hook, obs
+        raw = kb.Controller()
+        K = kb.Key
+        time.sleep(0.5)
+        for st in steps:
+            if st[0] == "down":
+                raw.press(getattr(K, st[1]))
+            elif st[0] == "up":
+                raw.release(getattr(K, st[1]))
+            elif st[0] == "chord":                     # Ctrl+Shift+Y
+                raw.press(K.ctrl_l); raw.press(K.shift_l)
+                raw.press("y"); raw.release("y")
+                raw.release(K.shift_l); raw.release(K.ctrl_l)
+            else:
+                raw.press(st[1]); raw.release(st[1])
+            time.sleep(0.4)                            # past the window in which keys count as ours
+        sender.flush()
+        obs.flush()
+        time.sleep(0.3)
+        got = box.text()
+        ok = got == want and not hook.seen_error
+        return {"name": name, "status": "PASS" if ok else "FAIL", "expected": want, "got": got,
+                "detail": "" if ok else "hook error: %r" % (hook.seen_error,)}
+    except Exception as e:
+        return {"name": name, "status": "FAIL", "detail": repr(e)}
+    finally:
+        hub.layer_hook = hub.target = None
+        try:
+            obs.stop()
+            sender.close()
+        except Exception:
+            pass
 
 
 def own_keys_row(tmp, kb, hub):

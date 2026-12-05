@@ -13,16 +13,17 @@ class K:
 def fake_pynput():
     log = []
     class Key:
-        backspace, left, right, enter, ctrl, alt = "BS", "LEFT", "RIGHT", "ENTER", "CTRL", "ALT"
+        backspace, left, right, enter, ctrl, alt, cmd = "BS", "LEFT", "RIGHT", "ENTER", "CTRL", "ALT", "CMD"
     class Controller:
         def type(self, s): log.append(("type", s))
         def press(self, k): log.append(("press", k))
         def release(self, k): log.append(("release", k))
-        def pressed(self, m):
-            log.append(("hold", m))
+        def pressed(self, *ms):
+            for m in ms:
+                log.append(("hold", m))
             class C:
                 def __enter__(s): return s
-                def __exit__(s, *a): log.append(("unhold", m))
+                def __exit__(s, *a): log.extend(("unhold", m) for m in ms)
             return C()
     return types.SimpleNamespace(Key=Key, Controller=Controller), log
 
@@ -62,7 +63,21 @@ def test_equation_build_per_platform():
     assert ("hold", "CTRL") in log and ("press", "=") in log
     kb, log = fake_pynput()
     O.Sender(platform="darwin", keyboard_module=kb).equation_build()
-    assert ("press", "ENTER") in log and not any(e[0] == "hold" for e in log)
+    assert ("hold", "CMD") in log and ("press", "=") in log and ("press", "ENTER") not in log
+
+
+def test_powerpoint_equation_shortcuts():
+    """Microsoft's equation shortcuts: PowerPoint adds Alt/Option (Ctrl+= is subscript there)."""
+    for plat, app, start, build in (("win32", "powerpnt.exe", {"ALT"}, {"CTRL", "ALT"}),
+                                    ("win32", "winword.exe", {"ALT"}, {"CTRL"}),
+                                    ("darwin", "microsoft powerpoint", {"CTRL", "ALT"}, {"CMD", "ALT"}),
+                                    ("darwin", "microsoft word", {"CTRL"}, {"CMD"})):
+        kb, log = fake_pynput()
+        O.Sender(platform=plat, keyboard_module=kb).equation_start(app)
+        assert {e[1] for e in log if e[0] == "hold"} == start, (plat, app)
+        kb, log = fake_pynput()
+        O.Sender(platform=plat, keyboard_module=kb).equation_build(app)
+        assert {e[1] for e in log if e[0] == "hold"} == build, (plat, app)
 
 
 def test_observer_ignores_own_keys_and_follows_physical():

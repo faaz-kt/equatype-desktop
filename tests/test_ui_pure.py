@@ -251,3 +251,69 @@ def test_controller_with_async_sender_types_the_same_text():
     assert a.flush(3)
     assert doc.value == "(1)/()" and doc.after == ")"
     a.close()
+
+
+# ------------------------------------------------------------------ review: badge, screen, top bar
+
+def _contrast(a, b):
+    def lum(h):
+        r, g, b_ = (int(h[i:i + 2], 16) / 255 for i in (1, 3, 5))
+        f = lambda c: c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
+        return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b_)
+    la, lb = sorted((lum(a), lum(b)), reverse=True)
+    return (la + 0.05) / (lb + 0.05)
+
+
+def test_layer_legend_colour_is_readable_on_every_key_colour():
+    from equatype_desktop import grid as G
+    for theme, c in G.THEME_COLORS.items():
+        for bg in ("key", "fn", "ctrl"):
+            assert _contrast(c["legend"], c[bg]) >= 4.3, (theme, bg)
+
+
+def test_badge_never_touches_the_label():
+    """Worst cases from the screenshots: a narrow number-row key at Small and a wide label at
+    Large. Text sizes are generous estimates (pixels) of the real fonts."""
+    from equatype_desktop import ui_layout as U
+    for height, key_w, badge, label in (("small", 35, (16, 10), (10, 17)), ("small", 56, (16, 10), (24, 17)),
+                                        ("medium", 45, (18, 11), (12, 20)), ("large", 56, (20, 13), (16, 24)),
+                                        ("large", 90, (20, 13), (60, 24))):
+        m = U.Metrics(height)
+        rect = (0, 0, key_w, m.key_h)
+        assert U.badge_clear(rect, m, badge, label, m.badge_dy), (height, key_w)
+        assert not U.badge_clear(rect, m, (key_w, 30), label, 0)       # the check does catch overlaps
+
+
+def test_window_is_clamped_above_the_taskbar_and_dock():
+    from equatype_desktop import ui_layout as U
+    for plat, reserve in (("win32", 50), ("darwin", 90), ("linux", 40)):
+        x, y = U.clamp_position(80, 10000, 860, 580, 1920, 1080, plat)
+        assert y + 580 <= 1080 - reserve and x == 80, plat
+    assert U.clamp_position(5000, -50, 860, 400, 1920, 1080, "darwin") == (1920 - 868, 25)
+
+
+def test_top_bar_hides_hint_then_title_before_anything_overlaps():
+    from equatype_desktop import ui_layout as U
+    chips = [90, 60, 55, 60, 80, 70]
+    assert U.fit_top_bar(chips, 100, 120, 900, 8, 5) == (True, True, True)
+    assert U.fit_top_bar(chips, 100, 120, 600, 8, 5) == (True, False, True)
+    assert U.fit_top_bar(chips, 100, 120, 500, 8, 5)[:2] == (False, False)
+    assert U.fit_top_bar(chips, 100, 120, 400, 8, 5)[2] is False
+
+
+def test_min_width_grows_with_key_size():
+    from equatype_desktop import ui_layout as U
+    assert U.Metrics("small").min_width < U.Metrics("medium").min_width < U.Metrics("large").min_width
+
+
+def test_legend_follows_second_and_only_names_the_sign_typed():
+    from equatype_desktop import grid as G
+    from equatype_desktop.controller import Controller, NullSender
+    from equatype_desktop.settings import Settings
+    ctl = Controller(NullSender(), Settings())
+    ctl.make_layer(suppressing=True)
+    ctl.layer.toggle()
+    plus = next(c for p, c in G.all_cells() if c.action == G.TEXT and c.key and c.key.out == "+")
+    assert ctl.legend_for(plus) == ""                  # + is not on the layer (±, its 2nd, is)
+    ctl.second = True
+    assert ctl.legend_for(plus) == "⇧M"

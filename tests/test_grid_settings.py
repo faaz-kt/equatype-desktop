@@ -22,7 +22,7 @@ def test_second_label_shows_alt():
 def test_heights_and_themes_complete():
     assert set(G.KEY_HEIGHT) == set(S.HEIGHTS) == set(G.FONT_SIZE)
     assert set(G.THEME_COLORS) == set(S.THEMES)
-    need = {"bg", "key", "fn", "ctrl", "accent", "text", "accent_text", "press", "hint", "shadow", "pop"}
+    need = {"bg", "key", "fn", "ctrl", "accent", "text", "accent_text", "press", "hint", "shadow", "pop", "legend"}
     assert all(set(v) == need for v in G.THEME_COLORS.values())
 
 

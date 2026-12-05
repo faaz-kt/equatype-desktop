@@ -6,6 +6,7 @@ LaTeX mode types LaTeX (\\frac{}{}, \\int_{}^{}) for Overleaf, Notion, Obsidian 
 `send` is the output sink (see output.py): text(s), key(name, times), equation_start().
 """
 import functools
+import re
 import threading
 
 from . import chem as C
@@ -39,13 +40,8 @@ def _locked(fn):
     return run
 
 
-def _locked(fn):
-    """Typer is used from the window's thread and the keyboard watcher's thread."""
-    @functools.wraps(fn)
-    def run(self, *a, **kw):
-        with self.lock:
-            return fn(self, *a, **kw)
-    return run
+AUTOCORRECT_TRIGGERS = set(" +-=<>*/,.;:!)]}")
+_BACKSLASH_NAME = re.compile(r"\\[A-Za-z]+$")
 
 
 class Typer:
@@ -60,6 +56,7 @@ class Typer:
         self.pending = []
         self.page = None          # name of the page on screen (layout.PAGES), set by the window
         self.store = store        # formulas.FormulaStore, if the window keeps one
+        self.front = None         # the app in front (its equation shortcuts), set by the controller
 
     # --- modes ---------------------------------------------------------------------
     @property
@@ -249,16 +246,24 @@ class Typer:
         if build:
             fn = getattr(self.send, "equation_build", None)
             if fn is not None:
-                fn()
+                fn(self.front)
+            self.reset()              # Word turned the text into built objects: steps no longer match
             return
         self.eq.reset()
-        self.send.equation_start()
+        self.send.equation_start(self.front)
 
     # --- the physical keyboard (reported by the listener) --------------------------
     @_locked
     def saw_text(self, s):
         """A character typed on the physical keyboard. In plain mode, inside a power or
         subscript, it is replaced by its raised/lowered form (x^2 typed as x then 2 → x²)."""
+        if self.mode == "word" and s in AUTOCORRECT_TRIGGERS and _BACKSLASH_NAME.search(self.eq.before):
+            # Word's Math AutoCorrect turns \alpha + space into α (and eats the space): the
+            # picture no longer matches the text, so forget it rather than step wrongly.
+            self.reset()
+            return
+        if self.plain and s == " " and self.scripting():
+            self._end_script()            # a space ends a power or subscript, as the on-screen Space does
         if self.plain and self.script != T.NONE:
             mapped = T.map_script(s, self.script)
             if mapped != s:

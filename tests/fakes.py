@@ -6,9 +6,9 @@ class FakeSend:
         self.log.append(("text", s))
     def key(self, name, times=1):
         self.log.append(("key", name, times))
-    def equation_start(self):
+    def equation_start(self, app=None):
         self.log.append(("equation_start",))
-    def equation_build(self):
+    def equation_build(self, app=None):
         self.log.append(("equation_build",))
 
 

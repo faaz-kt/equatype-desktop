@@ -330,6 +330,7 @@ class D:
 def win_hook(**kw):
     c, r = core(**kw)
     h = LH.LayerHook(c, platform="win32", win=LH.WinTranslator(fake_to_char))
+    h.still_down = lambda name: True                    # no GetAsyncKeyState off Windows
     h.attach(FakeListener())
     return h, c, r
 
@@ -499,3 +500,286 @@ def test_listener_kwargs_per_platform():
     assert set(LH.LayerHook(c, platform="darwin").listener_kwargs()) == {"darwin_intercept"}
     assert LH.LayerHook(c, platform="linux").listener_kwargs() == {}
     assert LH.LayerHook(c, platform="linux").suppressing is False
+
+
+# ------------------------------------------------------------------------------ review fixes
+
+class ShiftDoc(FakeDoc):
+    """A text box on Windows: while Shift is down a Left arrow selects (we only record that it
+    happened) and a plain letter arrives in capitals. lift/restore are the Sender's."""
+    def __init__(self):
+        super().__init__()
+        self.shift = False
+        self.selected = False
+    def lift_shift(self):
+        self.log.append(("lift",))
+        self.shift = False
+    def restore_shift(self):
+        self.log.append(("restore",))
+        self.shift = True
+    def text(self, s):
+        super().text(s.upper() if self.shift else s)
+    def key(self, name, times=1):
+        if self.shift and name == "left":
+            self.selected = True
+        super().key(name, times)
+
+
+def test_shift_sign_lifts_shift_around_the_typing():
+    """Shift+L (lim) and Shift+S (∑ template) with the finger still on Shift: no Shift+Left
+    selection, no LIM, and Shift is back afterwards for the next Shift sign."""
+    for ch in "LS":
+        doc = ShiftDoc()
+        doc.shift = True                                 # the user is holding Shift
+        ty = Typer(doc, "word")
+        c = LayerCore(KEYMAP, ty, send=doc)
+        c.toggle()
+        assert c.down(key(ch.lower(), shift=True)) == SWALLOW
+        assert not doc.selected, ch
+        assert doc.value.replace("⁁", "") == KEYMAP[ch][0].replace("⁁", ""), (ch, doc.value)
+        assert doc.log[0] == ("lift",) and doc.log[-1] == ("restore",) and doc.shift
+        assert (doc.before, doc.after) == (ty.eq.before, ty.eq.after)
+
+
+def test_unshifted_sign_does_not_touch_shift():
+    doc = ShiftDoc()
+    c = LayerCore(KEYMAP, Typer(doc, "word"), send=doc)
+    c.toggle()
+    c.down(key("a"))
+    assert ("lift",) not in doc.log
+
+
+def test_sender_lift_releases_only_held_shifts_and_restores_if_still_held():
+    from tests.test_output import fake_pynput
+    kb, _ = fake_pynput()
+    sent = []
+    s = O.Sender(platform="win32", keyboard_module=kb, keybd=lambda vk, up: sent.append((vk, up)))
+    held = {"shift_l"}
+    s.physical_shift = lambda: set(held)
+    s.lift_shift()
+    assert sent == [(O.VK_LSHIFT, True)] and s.shift_lifted
+    s.restore_shift()
+    assert sent[-1] == (O.VK_LSHIFT, False) and not s.shift_lifted
+    sent.clear()
+    s.lift_shift()
+    held.clear()                                         # the finger came off Shift meanwhile
+    s.restore_shift()
+    assert sent == [(O.VK_LSHIFT, True)] and not s.shift_lifted
+    sent.clear()
+    s.lift_shift(); s.restore_shift()                    # nothing held: nothing sent
+    assert sent == []
+
+
+def test_sender_lift_is_a_no_op_off_windows():
+    from tests.test_output import fake_pynput
+    kb, _ = fake_pynput()
+    s = O.Sender(platform="darwin", keyboard_module=kb)
+    s.physical_shift = lambda: {"shift_l"}
+    s.lift_shift(); s.restore_shift()
+    assert not s.shift_lifted
+
+
+def test_async_sender_keeps_lift_and_restore_in_order():
+    from equatype_desktop.sendq import AsyncSender
+    doc = ShiftDoc()
+    a = AsyncSender(doc)
+    a.lift_shift(); a.text("x"); a.key("left"); a.restore_shift()
+    assert a.flush()
+    assert doc.log == [("lift",), ("text", "x"), ("key", "left", 1), ("restore",)]
+    a.close()
+
+
+def test_windows_text_goes_as_unicode_packets_except_control_keys():
+    from tests.test_output import fake_pynput
+    kb, log = fake_pynput()
+    got = []
+    s = O.Sender(platform="win32", keyboard_module=kb, unicode_typer=got.append)
+    s.text("lim_(→)\tx")
+    assert got == ["lim_(→)", "x"] and ("type", "\t") in log
+
+
+def test_windows_shift_repeat_is_hidden_while_lifted():
+    h, c, r = win_hook()
+    c.toggle()
+    lifted = [False]
+    h.shift_lifted = lambda: lifted[0]
+    assert not feed(h, LH.WM_KEYDOWN, 0xA0)              # Shift down reaches the app
+    lifted[0] = True
+    assert feed(h, LH.WM_KEYDOWN, 0xA0)                  # its auto-repeat would re-press it: hidden
+    assert h.physical_shift() == {"shift_l"}             # but we still know the finger is on it
+    assert not feed(h, LH.WM_KEYUP, 0xA0)                # a release always passes
+    assert h.physical_shift() == set()
+
+
+def test_windows_stuck_ctrl_is_dropped_before_the_next_key():
+    """Ctrl released on the lock screen (no key-up seen): Shift+Y must stay a capital Y,
+    not the layer hotkey, and the layer must not think every key is a shortcut."""
+    h, c, r = win_hook()
+    really_down = {"ctrl_l"}
+    h.still_down = lambda name: name in really_down
+    assert not feed(h, LH.WM_KEYDOWN, 0xA2)              # Ctrl down ... then Win+L
+    really_down.clear()
+    assert not feed(h, LH.WM_KEYDOWN, 0xA0)              # back: Shift + Y
+    assert not feed(h, LH.WM_KEYDOWN, 0x59)
+    assert not c.on
+
+
+def test_hold_key_can_be_switched_off_for_the_mac():
+    from equatype_desktop.controller import Controller, NullSender
+    from equatype_desktop.settings import Settings
+    ctl = Controller(NullSender(), Settings(layer_hold="ctrl_r"))
+    assert ctl.make_layer(suppressing=True, hold_ok=False).hold == ""
+    assert ctl.make_layer(suppressing=True, hold_ok=True).hold == "ctrl_r"
+
+
+def test_mac_generic_flags_without_side_bits_still_count():
+    flags = LH.MAC_FLAG["ctrl"] | LH.MAC_FLAG["shift"]   # e.g. a remapper that sets no side bit
+    assert LH.mac_mods(flags) == {"ctrl_l", "shift_l"}
+    assert LH.mac_mods(LH.MAC_FLAG["shift"] | LH.MAC_DEVICE["shift_r"]) == {"shift_r"}
+
+
+def mac_setup():
+    """The macOS order of calls: pynput runs on_press BEFORE darwin_intercept for each event."""
+    doc = FakeDoc()
+    ty = Typer(doc, "word")
+    c = LayerCore(KEYMAP, ty, send=doc, next_open=lambda: ty.eq.after != "")
+    hook = LH.LayerHook(c, platform="darwin")
+    hook._mac_decide = lambda et, raw: hook.mac_decision(et, *raw)      # no Quartz off a Mac
+    obs = O.Observer(ty, None, layer_hook=hook)
+
+    def press(pk, raw):
+        obs.on_press(pk)
+        hidden = hook.mac_intercept(LH.KEYDOWN, raw) is None
+        if not hidden and pk.char:
+            doc.text(pk.char)                            # the app got the key
+        return hidden
+    return doc, ty, c, press
+
+
+def test_mac_hidden_key_is_not_counted_by_the_observer():
+    doc, ty, c, press = mac_setup()
+    c.toggle()
+    assert press(PK("a"), (0, 0, "a", 0))                # A: hidden, α typed
+    assert not press(PK("1"), (18, 0, "1", 0))           # 1: reaches the app and the model
+    assert doc.value == "α1"
+    assert ty.eq.before == "α1"                          # not "αa1": the model matches the text
+
+
+def test_mac_tab_as_next_does_not_reset_the_model():
+    doc, ty, c, press = mac_setup()
+    c.toggle()
+    press(PK("\\"), (42, LH.MAC_FLAG["shift"] | LH.MAC_DEVICE["shift_l"], "|", 0))   # |⁁|
+    assert ty.eq.after == "|"
+    assert press(PK(name="tab"), (48, 0, "\t", 0))        # Tab = next: hidden, and no reset
+    assert ty.eq.after == "" and ty.eq.before == "||"
+
+
+def test_mac_a_failing_decision_still_lets_the_observer_count_the_key():
+    doc, ty, c, press = mac_setup()
+    obs_hook = LH.LayerHook(c, platform="darwin")
+    obs = O.Observer(ty, None, layer_hook=obs_hook)
+    obs.on_press(PK("x"))
+    assert obs_hook.mac_intercept(LH.KEYDOWN, object()) is not None   # Quartz missing -> pass
+    assert ty.eq.before == "x"
+
+
+def test_one_lock_for_window_watcher_and_layer():
+    """Two locks taken in opposite orders (window: controller->typer; watcher: typer->controller)
+    could freeze the window and the key hook for good."""
+    from equatype_desktop.controller import Controller, NullSender
+    from equatype_desktop.settings import Settings
+    ctl = Controller(NullSender(), Settings())
+    assert ctl.lock is ctl.typer.lock
+    import threading
+    obs = O.Observer(ctl.watcher_view, None)
+    def watcher():
+        for _ in range(3000):
+            obs.apply(("text", "1"))
+    t = threading.Thread(target=watcher, daemon=True)
+    t.start()
+    for _ in range(3000):
+        with ctl.lock:
+            ctl.typer.eq.left()
+    t.join(10)
+    assert not t.is_alive()
+
+
+def test_layer_typing_runs_on_the_worker_not_the_hook():
+    queued = []
+    c, r = core(submit=queued.append)
+    c.toggle()
+    assert c.down(key("a")) == SWALLOW and r.log == []     # decided now ...
+    queued.pop()()
+    assert r.log == [("out", "α")]                          # ... typed later, off the hook thread
+
+
+def test_observer_callbacks_never_raise():
+    class Bad:
+        def __getattr__(self, n): raise RuntimeError("boom")
+    obs = O.Observer(Typer(FakeDoc(), "word"), None, own_window=lambda x, y: 1 / 0)
+    obs.on_click(1, 2, None, True)
+    obs.on_press(Bad())
+    obs.on_release(Bad())
+    assert obs.last_error is not None
+
+
+def test_observer_drops_a_stuck_ctrl():
+    ty = Typer(FakeDoc(), "word")
+    obs = O.Observer(ty, None)
+    obs.on_press(PK(name="ctrl_l"))                        # its release was never seen
+    obs.still_down = lambda n: False
+    obs.on_press(PK("x"))
+    assert ty.eq.before == "x"                             # typed, not a reset
+
+
+def test_hotkey_helper_key_is_not_a_reset():
+    ty = Typer(FakeDoc(), "word")
+    ty.eq.saw_text("ab")
+    obs = O.Observer(ty, None)
+    k = PK(); k.vk = 0xE8
+    obs.on_press(k)
+    assert ty.eq.before == "ab"
+
+
+def test_windows_late_injected_arrow_is_never_fed_to_the_layer():
+    h, c, r = win_hook()
+    c.toggle()
+    h.is_ours = lambda: False                              # the time window has already closed
+    assert not feed(h, LH.WM_KEYDOWN, 0x25, LH.LLKHF_INJECTED)
+    assert not feed(h, LH.WM_KEYDOWN, 0x08, LH.LLKHF_INJECTED)
+
+
+def test_mac_keypad_star_passes():
+    _, _, e = LH.mac_event(LH.KEYDOWN, 67, 0, "*")
+    assert e.char is None
+
+
+def test_build_and_word_autocorrect_reset_the_picture():
+    doc = FakeDoc()
+    ty = Typer(doc, "word")
+    ty.type_out("(⁁)/()")
+    ty.new_equation(build=True)
+    assert (ty.eq.before, ty.eq.after) == ("", "")
+    for ch in "\\alpha":
+        ty.saw_text(ch)
+    ty.saw_text(" ")                                       # Word turns \alpha + space into α
+    assert (ty.eq.before, ty.eq.after) == ("", "")
+
+
+def test_review_small_fixes():
+    from equatype_desktop import grid as G
+    from equatype_desktop.controller import Controller, NullSender
+    from equatype_desktop.settings import Settings
+    assert LY.parse_chord("ctrl+shift+;") is None           # no fixed key code on every layout
+    ctl = Controller(NullSender(), Settings())
+    ctl.set_front("winword.exe")
+    assert ctl.set_front("python3.12") == "word" and ctl.front == "winword.exe"
+    ctl.make_layer(suppressing=True)
+    ctl.layer.toggle()
+    nxt = next(c for p, c in G.all_cells() if c.action == G.NEXT)
+    assert ctl.legend_for(nxt) == "]"
+    ty = Typer(FakeDoc(), "plain")
+    ty.type_out("^(⁁)")
+    assert ty.scripting()
+    ty.saw_text(" ")
+    assert not ty.scripting()

@@ -103,11 +103,14 @@ def legend(keymap):
 def cheatsheet(keymap, toggle="ctrl+shift+y"):
     nx = next_char(keymap)
     lines = ["# EquaType Desktop: maths layer cheat sheet", "",
-             "Turn the layer on with **%s** (press it again to turn it off). While it is on, the keys"
-             " below type a maths sign instead of a letter: one key, one sign. Everything not in the"
-             " tables (digits, + - = ( ) . , / and every Ctrl, Alt or Cmd shortcut) works as usual." % toggle,
+             "Turn the layer on with **%s** (the same keys on a Mac: Control, not Cmd; press it"
+             " again to turn it off). While it is on, the keys below type a maths sign instead of a"
+             " letter: one key, one sign. Everything not in the tables (digits, + - = ( ) . , / and"
+             " every Ctrl, Alt/Option or Cmd shortcut) works as usual. The layer works in every app,"
+             " so turn it off before you type ordinary text." % toggle,
              "", "Hold **Shift** for the second sign on a key. **%s** jumps to the next box of a"
-             " template (a fraction, an integral, a matrix…)." % nx, "",
+             " template (a fraction, an integral, a matrix…). While the cursor is inside a template,"
+             " **Tab** does the same; elsewhere Tab is an ordinary Tab." % nx, "",
              "_Generated from `layer_map.json` by `python -m equatype_desktop.layermap`. Do not edit by hand._", "",
              "## Letters", "", "| Key | Sign | Name | Shift + key | Sign | Name |", "|---|---|---|---|---|---|"]
     for row in ROWS:
@@ -123,7 +126,8 @@ def cheatsheet(keymap, toggle="ctrl+shift+y"):
         e = keymap.get(c)
         if e:
             out = "next box" if e[0] == NEXT else "`%s`" % e[0].replace("|", "\\|")
-            lines.append("| `%s` | %s | %s |" % (c.replace("|", "\\|"), out, e[1]))
+            code = "`` ` ``" if c == "`" else "`%s`" % c.replace("|", "\\|")
+            lines.append("| %s | %s | %s |" % (code, out, e[1]))
     lines += ["", "Signs shown with ⁁ are templates: ⁁ is where the cursor lands, and the next key moves on.", ""]
     return "\n".join(lines)
 

@@ -24,26 +24,62 @@ keys, and it watches what you type so the **next** key knows where to jump.
 > real screen have **not** been tried by a person yet: the window, real Word, and anything on a
 > Mac. 
 
-## 1. Install
+## 1. Download the app (no Python needed)
+
+Open the **Releases** page of this repository and download the zip for your computer from the
+newest *preview* release. The apps are not signed (that costs money every year), so Windows and
+macOS warn you the first time. That is expected.
+
+**Windows** (`EquaType-windows.zip`)
+
+1. Right-click the zip → **Extract All** → Extract. (Running it from inside the zip also works,
+   but extracting is safer.)
+2. Double-click **EquaType.exe**. It takes a few seconds to start the first time.
+3. If a blue box says *"Windows protected your PC"*, click **More info**, then **Run anyway**.
+4. Nothing is installed. Your settings are kept in `%APPDATA%\EquaTypeDesktop`. To remove
+   EquaType, delete the exe and that folder.
+
+**Mac** (`EquaType-mac.zip`, for Apple-silicon Macs: M1 and newer. On an older Intel Mac, use
+"Run from Python" below.)
+
+1. Double-click the zip to unpack it, then drag **EquaType.app** into your **Applications**
+   folder.
+2. Open it once: macOS says it cannot check the app for malicious software. Click **Done**
+   (or **Cancel**), open **System Settings → Privacy & Security**, scroll down and click
+   **Open Anyway** next to the EquaType message, then confirm. (On macOS 14 and older you can
+   instead Control-click the app → **Open** → **Open**.)
+3. Give it the two permissions it needs to press keys and see your typing: **System Settings →
+   Privacy & Security → Accessibility**, then **Input Monitoring**. In each list click **+**,
+   pick **EquaType** from Applications and switch it on. Then quit EquaType (click its window,
+   press Cmd + Q) and open it again. Until you do this it types nothing; the line at the bottom
+   of its window reminds you.
+4. In **Auto** mode macOS may ask *"EquaType wants access to control System Events"*. Click
+   **Allow**: that is how it sees whether Word is in front. If you click Don't Allow, pick
+   **Word** or **Plain** with the mode button yourself.
+5. After downloading a newer version, remove the old EquaType from both permission lists
+   (select it, click **−**) and add the new one, or the permissions will not work.
+
+## 2. Run from Python (for the code, or an Intel Mac)
 
 1. Install **Python 3.11 or newer** from python.org. On Windows, tick *"Add python.exe to PATH"*,
    and keep the *tcl/tk* option ticked (it is needed for the window). On a Mac, use the
    installer from python.org (Homebrew's Python needs `brew install python-tk` as well).
 2. Install the one extra library: open a terminal in this folder and run
 
-       pip install pynput
+       pip install "pynput>=1.7.6"
 
    (`pynput` is what presses keys for you and notices the keys you press.)
 
 **In PyCharm:** File → Open → pick this folder. Settings → Project → Python
-Interpreter → `+` → search `pynput` → Install. Then right-click `equatype_desktop` → Run, or
-use the terminal at the bottom.
+Interpreter → `+` → search `pynput` → Install. Then right-click `run_equatype.py` → Run
+'run_equatype', or use the terminal at the bottom.
 
-## 2. Run
-
-From this folder:
+Then start it. From this folder:
 
     python -m equatype_desktop
+
+On a Mac, give the program you start it from (Terminal, PyCharm or Python) the Accessibility
+and Input Monitoring permissions as in step 3 above.
 
 A small keyboard window appears and stays on top. Click inside your Word document first, then
 tap keys on the keyboard window. It should **not** take over the cursor from Word.
@@ -54,27 +90,29 @@ tap keys on the keyboard window. It should **not** take over the cursor from Wor
 2. Tap a template key, for example the fraction **a/b**. The cursor lands in the first box.
 3. Type the top with your normal keyboard, tap **next ⇥** to jump to the bottom, type it.
 4. **next ⇥** again steps out of the box, one level each time, like the arrow keys.
-5. The keys with a small label in the corner have a second function (the **2nd** key).
+5. Tap **2nd** and the keys that have a second function change their label to it; the next key
+   you tap types that second function, then 2nd switches off by itself.
 
 If something goes odd (you clicked somewhere with the mouse, for example), press the reset
 button in the window. Clicking in your document with the mouse also resets it by itself.
 
 ### Typing maths with your own keyboard (the Σ layer)
 
-Press **Ctrl + Shift + Y** (or click **Σ Layer** in the window) to turn the maths layer on.
-While it is on, each letter key types one maths sign: **a** → α, **p** → π, **i** → ∫,
-**s** → σ. Hold **Shift** for the second sign on the key (**Shift + s** → ∑), and press **]** to
-jump to the next box. Digits, + − = ( ) and every Ctrl or Cmd shortcut work as usual. The
-on-screen keys show the matching physical key in a small blue corner label, and
+Press **Ctrl + Shift + Y** (on a Mac too: Control, not Cmd), or click **Σ Layer** in the
+window, to turn the maths layer on. While it is on, each letter key types one maths sign:
+**a** → α, **p** → π, **i** → ∫, **s** → σ. Hold **Shift** for the second sign on the key
+(**Shift + s** → ∑), and press **]** to jump to the next box. While the cursor is inside a
+template, **Tab** jumps to the next box too (elsewhere it stays a normal Tab). Digits,
++ − = ( ) . , / and every Ctrl, Alt/Option or Cmd shortcut work as usual. The on-screen keys
+show the matching physical key in a small blue corner label, and
 [CHEATSHEET.md](CHEATSHEET.md) has the full list. Press **Ctrl + Shift + Y** again to type
 normal letters.
 
-### Mac: permissions (needed once)
-
-macOS blocks programs from pressing keys or watching the keyboard until you allow it. Open
-System Settings → Privacy & Security and add the program you run it from (Terminal, PyCharm,
-or the Python app) under **Accessibility** and **Input Monitoring**. Then quit and start it
-again.
+- The layer is always off when EquaType starts, and the window's status line says when it is on.
+- It works in **every** program, not only Word, so turn it off before you type a chat message
+  or a password.
+- Ctrl + Shift + Y belongs to EquaType while it is running (whether the layer is on or off),
+  so that shortcut no longer reaches other programs.
 
 ## 4. The pages and extras
 
@@ -97,12 +135,16 @@ Tabs along the top: **123**, **f(x)**, **∫ d/dx**, **[ ] Aᵀ**, **αβ**, **�
   of unit buttons appears above the keys. Tap one to type it (in Word it is typed upright). The
   **✕** hides the strip until your next number. The **units** button in the top row turns the
   strip off for good.
-- **+ Eq** starts a new equation: Word **Alt + =** on Windows, **Ctrl + =** on a Mac. In LaTeX
-  mode it types `$ $`.
-- **build** turns the equation you are typing into a built-up one. On Windows it presses
-  **Ctrl + =** (Word's switch between linear and professional). On a Mac it presses **Return**,
-  which is a guess that nobody has tried in real Mac Word yet. In LaTeX mode it types `$$ $$`.
-  It does nothing in plain mode.
+- **+ Eq** starts a new equation: **Alt + =** on Windows, **Ctrl + =** on a Mac
+  (Ctrl + Option + = in Mac PowerPoint). In LaTeX mode it types `$$` with the cursor between
+  the two signs.
+- **build** turns the equation you are typing into a built-up one, with Microsoft's shortcut for
+  "linear to professional" (inside an equation): **Ctrl + =** in Windows Word, **Ctrl + Alt + =** in Windows
+  PowerPoint, **Cmd + =** in Mac Word, **Cmd + Option + =** in Mac PowerPoint. After it the
+  keyboard forgets its picture of the equation, so **next ⇥** starts afresh. In LaTeX mode it
+  types `$$$$` with the cursor in the middle. It does nothing in plain mode.
+- These shortcuts assume = is a key of its own (US/UK layouts). On a layout where = needs Shift
+  (German, French…), press Alt + = (or Word's Insert → Equation) yourself.
 
 ### Moving the window
 
@@ -112,6 +154,31 @@ program name and the close button): on some systems clicking it makes the window
 focus, and your next key would then go to the keyboard window instead of Word. We kept the
 normal title bar because removing it (a window with no frame) was not something we could
 check on Windows, Mac and Linux, so it stays until someone has tried it on each.
+
+You can also drag the window's left or right edge to make it wider or narrower.
+
+### The buttons in the top bar
+
+- **Auto · Word / Word / Plain / LaTeX**: the output mode (tap to cycle).
+- **Size S / M / L**: key size. Ctrl + plus / Ctrl + minus do the same while the keyboard
+  window is the active window.
+- **Light / Dark / Amoled**: colours.
+- **Units ✓**: the units strip on or off.
+- **Σ Layer**: the maths layer (same as Ctrl + Shift + Y).
+- **↺ Reset**: forget the equation being typed (use it when **next ⇥** goes to the wrong place).
+
+In a very narrow window the buttons shorten to **A·Word**, **M**, **U ✓**, **Σ**, **↺**.
+
+### Where settings are saved
+
+Size, colours, mode, page, window position and width, ★ My formulas and Recent are saved when
+you close the window, in `%APPDATA%\EquaTypeDesktop\settings.json` on Windows and
+`~/Library/Application Support/EquaTypeDesktop/settings.json` on a Mac. Delete that file to go
+back to the defaults. If EquaType ever fails to start, it shows the error and saves it as
+`crash.log` in the same folder. In `settings.json` you can also change the layer hotkey
+(`"layer_toggle"`, for example `"ctrl+shift+f9"`; Alt is not allowed), switch off Tab = next
+(`"layer_tab_next": false`), and on Windows only add a hold-to-use key (`"layer_hold"`:
+`"ctrl_r"`, `"caps_lock"` or `"menu"`): the layer is on only while you hold it.
 
 ## Known limits
 
@@ -125,6 +192,13 @@ check on Windows, Mac and Linux, so it stays until someone has tried it on each.
   / ?123 pages (use your physical keyboard for letters).
 - Chemistry subscripts and the plain-text raised numbers only work for keys tapped in the window
   (the plain-text raised numbers also fix themselves for physical digits, chemistry does not).
+- Word's Math AutoCorrect (typing `\alpha` then a space to get α) changes the text behind the
+  keyboard's back; when it sees that happen it forgets its picture, so **next ⇥** starts afresh.
+- When another program comes to the front, the maths layer switches itself off.
+- Word in a web browser counts as "everything else" in Auto mode: choose **Word** yourself there.
+- If Word runs "as administrator", EquaType must be started the same way, or Windows stops it
+  from typing into Word.
+- On Linux the maths layer cannot hide a key: the letter appears and is replaced a moment later.
 - Untested by a person: real Word (Windows and Mac), the window's focus behaviour, a real Mac.
 
 ## Tests
@@ -144,9 +218,11 @@ What the tests cover:
 | `test_textmode.py` | plain-text output against the Java code |
 | `test_typer.py`, `test_output.py` | end-to-end typing into a fake text box; the key sender with a fake `pynput` |
 | `test_integration_features.py` | formulas (every group, ★ save / remove / undo, saved between sessions), the matrix picker, chemistry digits, the units strip, LaTeX mode, the build key, dragging, settings: all through the same controller the window uses |
-| `test_gui_smoke.py` | opens the real window and presses every key of every page in Word, plain and LaTeX mode; the formulas chips; the picker; the units strip; the long-press remove; the drag handle (needs tkinter, so it runs on the Windows, Mac and Linux GitHub runners, not in every dev setup) |
+| `test_gui_smoke.py` | opens the real window and presses every key of every page in Word, plain and LaTeX mode, into a fake text box (real Word is not covered by any test); the formulas chips; the picker; the units strip; the long-press remove; the drag handle (needs tkinter, so it runs on the Windows, Mac and Linux GitHub runners, not in every dev setup) |
 | `test_fuzz.py`, `fuzz.py` | random key sequences (millions) check the model never drifts from the text |
 | `test_repro.py` | one small test for each bug the fuzzer found |
+| `test_layer.py` | the Σ layer: the key map, the hotkey, what is hidden and typed on Windows, Mac and Linux, Shift held for a second sign |
+| `test_desync.py` | every key or click whose effect on the text is uncertain resets the keyboard's picture of the equation |
 
 Bigger runs:
 
@@ -156,10 +232,10 @@ Bigger runs:
 On GitHub, `.github/workflows/tests.yml` runs the tests on Windows, macOS and Linux for every
 push to `main`.
 
-## Making a double-click program later (not needed yet)
+## Building the app yourself
 
-    pip install pyinstaller
-    pyinstaller --noconsole --name EquaTypeDesktop -m equatype_desktop
+    pip install pyinstaller pynput
+    pyinstaller equatype_desktop.spec
 
-On a Mac use `--windowed` and expect to re-grant the Accessibility permission to the new app.
-Test the build on a clean machine before sharing it.
+This makes `dist/EquaType.exe` on Windows and `dist/EquaType.app` on a Mac (for the kind of Mac
+you build on). GitHub builds the same files for the release page.

@@ -38,13 +38,13 @@ FONT_SIZE = {"small": 11, "medium": 13, "large": 16}
 THEME_COLORS = {
     "light": dict(bg="#e6e9ef", key="#ffffff", fn="#dde1e9", ctrl="#c3c9d4", accent="#1a73e8",
                   text="#1b1f27", accent_text="#ffffff", press="#a9b3c4", hint="#626a77",
-                  shadow="#b4bbc8", pop="#ffffff"),
+                  shadow="#b4bbc8", pop="#ffffff", legend="#174ea6"),
     "dark": dict(bg="#16181d", key="#3b3f47", fn="#272a31", ctrl="#444851", accent="#8ab4f8",
                  text="#eceff4", accent_text="#14161a", press="#6b7076", hint="#9aa1ad",
-                 shadow="#0b0c0e", pop="#50555f"),
+                 shadow="#0b0c0e", pop="#50555f", legend="#8ab4f8"),
     "amoled": dict(bg="#000000", key="#1f2025", fn="#121317", ctrl="#2c2e35", accent="#8ab4f8",
                    text="#f1f3f6", accent_text="#000000", press="#5a5a60", hint="#8c919b",
-                   shadow="#000000", pop="#34363d"),
+                   shadow="#000000", pop="#34363d", legend="#8ab4f8"),
 }
 
 # cell actions

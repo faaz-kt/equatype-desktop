@@ -1,8 +1,8 @@
 # EquaType Desktop: maths layer cheat sheet
 
-Turn the layer on with **ctrl+shift+y** (press it again to turn it off). While it is on, the keys below type a maths sign instead of a letter: one key, one sign. Everything not in the tables (digits, + - = ( ) . , / and every Ctrl, Alt or Cmd shortcut) works as usual.
+Turn the layer on with **ctrl+shift+y** (the same keys on a Mac: Control, not Cmd; press it again to turn it off). While it is on, the keys below type a maths sign instead of a letter: one key, one sign. Everything not in the tables (digits, + - = ( ) . , / and every Ctrl, Alt/Option or Cmd shortcut) works as usual. The layer works in every app, so turn it off before you type ordinary text.
 
-Hold **Shift** for the second sign on a key. **]** jumps to the next box of a template (a fraction, an integral, a matrix…).
+Hold **Shift** for the second sign on a key. **]** jumps to the next box of a template (a fraction, an integral, a matrix…). While the cursor is inside a template, **Tab** does the same; elsewhere Tab is an ordinary Tab.
 
 _Generated from `layer_map.json` by `python -m equatype_desktop.layermap`. Do not edit by hand._
 
@@ -41,7 +41,7 @@ _Generated from `layer_map.json` by `python -m equatype_desktop.layermap`. Do no
 
 | Key | Sign | Name |
 |---|---|---|
-| ``` | `°` | degree |
+| `` ` `` | `°` | degree |
 | `~` | `≈` | approximately |
 | `@` | `∈` | element of |
 | `#` | `≠` | not equal |

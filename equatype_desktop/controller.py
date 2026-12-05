@@ -25,8 +25,8 @@ class NullSender:
     """Used when pynput is missing: the window works but types nothing."""
     def text(self, s): pass
     def key(self, name, times=1): pass
-    def equation_start(self): pass
-    def equation_build(self): pass
+    def equation_start(self, app=None): pass
+    def equation_build(self, app=None): pass
 
 
 class LockedTyper:
@@ -47,9 +47,11 @@ class LockedTyper:
 class Controller:
     def __init__(self, sender, settings):
         self.settings = settings
-        self.lock = threading.RLock()
         self.store = FM.FormulaStore(settings.mine, settings.recent)
         self.typer = Typer(sender, "word", store=self.store)
+        # ONE lock for the window, the key watcher and the layer: two locks taken in opposite
+        # orders (window: controller then typer; watcher: typer then controller) could deadlock.
+        self.lock = self.typer.lock
         self.watcher_view = LockedTyper(self.typer, self.lock)
         self.second = False
         self.page = settings.page
@@ -65,9 +67,10 @@ class Controller:
         self.refresh_mode()
 
     # --- the maths layer ------------------------------------------------------------
-    def make_layer(self, suppressing, submit=None, on_change=None):
+    def make_layer(self, suppressing, submit=None, on_change=None, hold_ok=True):
         """Build the layer from layer_map.json and the user's settings. None if the map is broken
-        (the keyboard then works as before, with a message)."""
+        (the keyboard then works as before, with a message). hold_ok=False ignores the hold key
+        (a Mac cannot hide a modifier, so a held right Ctrl would turn every key into a shortcut)."""
         try:
             keymap = LM.load()
         except LM.MapError as e:
@@ -76,8 +79,8 @@ class Controller:
         s = self.settings
         self.layer_legend = LM.legend(keymap)
         self.layer = LY.LayerCore(keymap, self.watcher_view, send=self.typer.send, toggle=s.layer_toggle,
-                                  hold=s.layer_hold, suppressing=suppressing, tab_next=s.layer_tab_next,
-                                  next_open=lambda: self.next_state() != EN.NEXT_IDLE, submit=submit,
+                                  hold=s.layer_hold if hold_ok else "", suppressing=suppressing, tab_next=s.layer_tab_next,
+                                  next_open=self.next_open_quick, submit=submit,
                                   on_change=on_change)
         return self.layer
 
@@ -87,9 +90,14 @@ class Controller:
     def legend_for(self, cell):
         """The physical key that types this on-screen key's sign while the layer is on, or ""."""
         k = cell.key
-        if not self.layer_active() or cell.action != G.TEXT or k is None:
+        if not self.layer_active():
             return ""
-        return self.layer_legend.get(k.out) or self.layer_legend.get(k.alt_out) or ""
+        if cell.action == G.NEXT:
+            return self.layer.next_char or ""          # ] steps to the next box too
+        if cell.action != G.TEXT or k is None:
+            return ""
+        out = k.alt_out if (self.second and k.alt_label and k.alt_out is not None) else k.out
+        return self.layer_legend.get(out, "")         # only the sign this key types right now
 
     # --- mode -------------------------------------------------------------------
     def resolve_mode(self):
@@ -110,9 +118,10 @@ class Controller:
 
     def set_front(self, app):
         """The app now in front (from the poller). Our own window never counts."""
-        if app and app.lower() in OWN_PROCESSES:
+        if app and (app.lower() in OWN_PROCESSES or app.lower().startswith(("python", "equatype"))):
             return self.mode
         self.front = app
+        self.typer.front = app               # PowerPoint's equation shortcuts differ from Word's
         return self.refresh_mode()
 
     def mode_label(self):
@@ -159,6 +168,16 @@ class Controller:
             if t.mode == "latex":
                 return LX.next_state(after)
             return EN.next_state(after, t.mode == "plain")
+
+    def next_open_quick(self):
+        """For the layer's Tab, asked on the OS key hook: never wait long for the lock there (a
+        slow hook makes Windows drop it). Busy = say no, and Tab stays a Tab."""
+        if not self.lock.acquire(timeout=0.03):
+            return False
+        try:
+            return self.next_state() != EN.NEXT_IDLE
+        finally:
+            self.lock.release()
 
     def next_suffix(self):
         """' ⁿ' / ' ₙ' on the next key while a power or subscript is being typed (plain text)."""

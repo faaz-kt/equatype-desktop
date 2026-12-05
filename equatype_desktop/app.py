@@ -10,6 +10,7 @@ The window must never take keyboard focus from Word. On Windows that is the WS_E
 window style, on Mac the Tk "noActivates" window attribute. Both are checked and, if they
 fail, a visible note tells the user to click into their document before each key.
 """
+import os
 import sys
 import threading
 import time
@@ -23,7 +24,7 @@ from . import settings as S
 from . import ui_layout as U
 from .controller import Controller, NullSender
 from .layer_hook import LayerHook
-from .output import Observer, Sender, foreground_app
+from .output import Observer, Sender, foreground_app, mac_trusted
 from .sendq import AsyncSender
 
 UNIT_CHIPS_MAX = 12
@@ -55,16 +56,24 @@ def apply_no_activate(root):
         root.update_idletasks()
         if sys.platform.startswith("win"):
             import ctypes
+            from ctypes import wintypes
             user32 = ctypes.windll.user32
+            user32.GetParent.argtypes = (wintypes.HWND,)
+            user32.GetParent.restype = wintypes.HWND
+            user32.GetWindowLongW.argtypes = (wintypes.HWND, ctypes.c_int)
+            user32.SetWindowLongW.argtypes = (wintypes.HWND, ctypes.c_int, wintypes.LONG)
             hwnd = user32.GetParent(root.winfo_id()) or root.winfo_id()
             style = user32.GetWindowLongW(hwnd, -20)           # GWL_EXSTYLE
             user32.SetWindowLongW(hwnd, -20, style | WS_EX_NOACTIVATE)
+            user32.SetWindowPos(hwnd, 0, 0, 0, 0, 0, 0x0037)    # NOSIZE|NOMOVE|NOZORDER|NOACTIVATE|FRAMECHANGED
             if user32.GetWindowLongW(hwnd, -20) & WS_EX_NOACTIVATE:
                 return True, "focus protection on"
             return False, "focus protection failed: click into your document before each key"
         if sys.platform == "darwin":
             last = None
-            for args in (("utility", "noActivates"), ("help", "noActivates"), ("floating", "noActivates")):
+            # "floating" first: a "utility" panel hides itself whenever another app is active,
+            # which would be always (EquaType is never the active app).
+            for args in (("floating", "noActivates"), ("help", "noActivates"), ("utility", "noActivates")):
                 try:
                     root.tk.call("::tk::unsupported::MacWindowStyle", "style", root._w, *args)
                     return True, "focus protection set (Mac, unverified)"
@@ -102,12 +111,27 @@ class Btn:
         self.poly = cv.create_polygon(U.round_points(x1, y1, x2, y2, m.radius), smooth=True,
                                       fill=self.fill(), outline=self.outline or "",
                                       width=2 if self.outline else 0)
-        self.txt = cv.create_text((x1 + x2) // 2, (y1 + y2) // 2, text=self.text, fill=self.fg,
-                                  font=a.font_for(self.font), justify="center",
+        self.txt = cv.create_text((x1 + x2) // 2, (y1 + y2) // 2 + self.label_dy(), text=self.text,
+                                  fill=self.fg, font=a.font_for(self.font), justify="center",
                                   width=(x2 - x1 - 10) if self.wrap else 0)
+        self._draw_badge()
+
+    def label_dy(self):
+        """While the layer is on every sign key's label moves down a little (badge or not, so a
+        row's labels stay level) and the corner badge never touches it."""
+        if self.role == "key" and self.cell is not None and self.cell.action in (G.TEXT, G.UNIT) \
+                and self.app.ctl.layer_active():
+            return self.app.m.badge_dy
+        return 0
+
+    def _draw_badge(self):
+        a = self.app
+        x1, y1, x2, y2 = self.rect
         if self.badge:
-            self.bt = cv.create_text(x2 - 4, y1 + 3, text=self.badge, anchor="ne", fill=c["accent"],
-                                     font=a.font_for("small"))
+            bx, by = U.badge_anchor(self.rect, a.m)
+            self.bt = a.cv.create_text(bx, by + self.dy, text=badge_text(self.badge), anchor="ne",
+                                       fill=a.colors().get("legend", a.colors()["accent"]),
+                                       font=a.font_for("badge"))
 
     def fill(self):
         return U.key_fill(self.base, self.app.colors()["text"], hover=self.hover and not self.pressed,
@@ -127,7 +151,15 @@ class Btn:
                 cv.move(self.bt, 0, want - self.dy)
             self.dy = want
 
-    def set(self, text=None, base=None, fg=None, outline="keep"):
+    def set(self, text=None, base=None, fg=None, outline="keep", badge=None):
+        if badge is not None and badge != self.badge and self.txt is not None:
+            old_dy = self.label_dy()
+            self.badge = badge
+            if self.bt is not None:
+                self.app.cv.delete(self.bt)
+                self.bt = None
+            self._draw_badge()
+            self.app.cv.move(self.txt, 0, self.label_dy() - old_dy)
         if text is not None:
             self.text = text
             self.app.cv.itemconfigure(self.txt, text=text)
@@ -157,6 +189,12 @@ class Btn:
         self.app.cv.event_generate(sequence, x=self.cx, y=self.cy)
 
 
+def badge_text(label):
+    """Windows: Segoe UI Symbol draws ⇧ as a faint hairline and bold Segoe UI has no ⬆ (it shows
+    an empty box), so the Shift legend uses ↑, which bold Segoe UI has."""
+    return label.replace("⇧", "↑") if sys.platform.startswith("win") else label
+
+
 class Status:
     """The status line, with the widget-like cget the tests use."""
 
@@ -180,7 +218,9 @@ class KeyboardApp:
                 sender = Sender()
             except Exception as e:                               # pynput missing or blocked
                 sender = NullSender()
-                self.note = "typing is OFF (%s). Install it with: pip install pynput" % e
+                self.note = "typing is OFF (%s)" % e
+                if not getattr(sys, "frozen", False):
+                    self.note += ". Install it with: pip install pynput"
         if async_send is None:
             async_send = made_sender and not isinstance(sender, NullSender)
         if async_send:                       # the window never waits for the operating system
@@ -226,9 +266,13 @@ class KeyboardApp:
         if self.settings.x is not None and self.settings.y is not None:
             root.geometry("+%d+%d" % (self.settings.x, self.settings.y))
         else:
-            root.geometry("+%d+%d" % (80, max(0, root.winfo_screenheight() - 480)))
+            root.geometry("+%d+%d" % (80, root.winfo_screenheight()))   # clamped up to just above the taskbar
+        self.clamp_on_screen()
         self.focus_ok, focus_note = apply_no_activate(root)
+        if root.state() == "withdrawn":
+            root.deiconify()
         self.note = (self.note + "  " if self.note else "") + focus_note
+        self._base_note = self.note        # what the status line goes back to when the layer is off
         self.refresh_status()
         self.observer = None
         self._layer_dirty = False
@@ -258,12 +302,13 @@ class KeyboardApp:
             "ui": tkfont.Font(root=self.root, family=ui, size=self.pt(m.ui_pt)),
             "uib": tkfont.Font(root=self.root, family=ui, size=self.pt(m.ui_pt), weight="bold"),
             "pop": tkfont.Font(root=self.root, family=key, size=self.pt(m.pop_pt)),
+            "badge": tkfont.Font(root=self.root, family=ui, size=self.pt(m.badge_pt), weight="bold"),
         }
 
     def _resize_fonts(self):
         m = self.m
         for name, size in (("key", m.key_pt), ("small", max(8, m.key_pt - 3)), ("ui", m.ui_pt),
-                           ("uib", m.ui_pt), ("pop", m.pop_pt)):
+                           ("uib", m.ui_pt), ("pop", m.pop_pt), ("badge", m.badge_pt)):
             self.fonts[name].configure(size=self.pt(size))
 
     def font_for(self, name):
@@ -304,8 +349,14 @@ class KeyboardApp:
         chips = [("mode", self.cycle_mode), ("size", self.cycle_height), ("theme", self.cycle_theme),
                  ("units", self.toggle_units), ("layer", self.toggle_layer), ("reset", self.reset)]
         labels = self._option_labels()
-        ui = self.fonts["ui"]
+        ui, uib = self.fonts["ui"], self.fonts["uib"]
+        title, hint = "⋮⋮  EquaType", "drag here to move"
         widths = [ui.measure(labels[n]) + 2 * m.pad for n, _ in chips]
+        show_title, show_hint, fits = U.fit_top_bar(widths, uib.measure(title), ui.measure(hint), W, m.pad, m.gap)
+        if not fits:                                  # very narrow: shorter chip labels
+            labels = self._option_labels(short=True)
+            widths = [ui.measure(labels[n]) + 2 * m.pad for n, _ in chips]
+            show_title, show_hint, fits = U.fit_top_bar(widths, uib.measure(title), ui.measure(hint), W, m.pad, m.gap)
         x = W - m.pad
         rects = []
         for wpx in reversed(widths):
@@ -315,11 +366,11 @@ class KeyboardApp:
         handle = Btn(self, (m.pad, y, max(m.pad + 40, x), y + m.bar_h - m.gap), "", c["bg"], c["hint"],
                      role="drag", shadow=False)
         self._add(handle, draw=False)
-        cv.create_text(m.pad + 4, y + (m.bar_h - m.gap) // 2, anchor="w", text="⋮⋮  EquaType",
-                       fill=c["text"], font=self.fonts["uib"])
-        cv.create_text(m.pad + 4 + self.fonts["uib"].measure("⋮⋮  EquaType") + m.pad,
-                       y + (m.bar_h - m.gap) // 2, anchor="w", text="drag here to move",
-                       fill=c["hint"], font=self.fonts["ui"])
+        cv.create_text(m.pad + 4, y + (m.bar_h - m.gap) // 2, anchor="w",
+                       text=title if show_title else "⋮⋮", fill=c["text"], font=uib)
+        if show_hint:
+            cv.create_text(m.pad + 4 + uib.measure(title) + m.pad, y + (m.bar_h - m.gap) // 2, anchor="w",
+                           text=hint, fill=c["hint"], font=ui)
         for (name, cmd), r in zip(chips, rects):
             b = self._add(Btn(self, r, labels[name], c["fn"], c["text"], font="ui", role="opt",
                               on_release=cmd, shadow=False))
@@ -348,6 +399,8 @@ class KeyboardApp:
             x += m.chip_h + m.gap
             for u in self.units_shown:
                 wpx = max(m.chip_h, self.fonts["ui"].measure(u) + 2 * m.pad)
+                if x + wpx > W - m.pad:
+                    break                             # no chip may run off the right edge
                 b = Btn(self, (x, y, x + wpx, y + m.chip_h - 4), u, c["key"], c["text"], font="ui",
                         role="chip", on_press=lambda u=u: self._press_unit(u), shadow=True)
                 self._add(b)
@@ -366,10 +419,12 @@ class KeyboardApp:
 
         # --- status line
         self.status_item = cv.create_text(m.pad + 2, y + m.status_h // 2 - 2, anchor="w",
-                                          text=self.note or "ready", fill=c["hint"], font=self.fonts["ui"])
+                                          text=self.status_text(), fill=c["hint"], font=self.fonts["ui"])
         height = m.content_height(len(rows), units=bool(self.units_shown))
         self.cv.configure(width=W, height=height)
         self.root.geometry("%dx%d" % (W, height))
+        self._height = height
+        self.clamp_on_screen()
         self.refresh_next()
 
     def _add_cell(self, cell, r):
@@ -397,13 +452,19 @@ class KeyboardApp:
         self._add(b)
         self.cells.append((cell, b))
 
-    def _option_labels(self):
+    def _option_labels(self, short=False):
         s = self.settings
+        on = self.ctl.layer_active()
+        if short:
+            return {"mode": self.ctl.mode_label().replace("Auto: ", "A·"),
+                    "size": s.height[0].upper(), "theme": s.theme.capitalize(),
+                    "units": "U ✓" if s.units_strip else "U",
+                    "layer": "Σ ON" if on else "Σ", "reset": "↺"}
         return {"mode": self.ctl.mode_label().replace("Auto: ", "Auto · "),
                 "size": "Size " + s.height[0].upper(),
                 "theme": s.theme.capitalize(),
                 "units": "Units ✓" if s.units_strip else "Units",
-                "layer": "Σ Layer ON" if self.ctl.layer_active() else "Σ Layer",
+                "layer": "Σ Layer ON" if on else "Σ Layer",
                 "reset": "↺ Reset"}
 
     def cell_text(self, cell):
@@ -446,7 +507,7 @@ class KeyboardApp:
             if cell.action == G.NEXT:
                 self._next_key = None            # refresh_next below repaints it
                 continue
-            b.set(text=self.cell_text(cell), base=base, fg=fg)
+            b.set(text=self.cell_text(cell), base=base, fg=fg, badge=self.ctl.legend_for(cell))
         self.refresh_next()
 
     def refresh_next(self):
@@ -463,20 +524,61 @@ class KeyboardApp:
         b.set(text=b.cell.label + suffix, base=base, fg=fg, outline=outline)
 
     def refresh_options(self):
-        labels = self._option_labels()
+        labels, short = self._option_labels(), self._option_labels(short=True)
         for name, b in self.opts.items():
-            if b.text != labels[name]:
+            if b.text != labels[name] and b.text != short[name]:
                 self.relayout()               # the chip widths changed: draw the bar again
                 return
 
+    def status_text(self):
+        """The note, cut with … to the window's width (the status line is one line high)."""
+        t = self.note or "ready"
+        room = self.cur_w - 2 * self.m.pad - 4
+        f = self.fonts["ui"]
+        if f.measure(t) <= room:
+            return t
+        while len(t) > 1 and f.measure(t + "…") > room:
+            t = t[:-1]
+        return t.rstrip() + "…"
+
     def refresh_status(self):
         try:
-            self.cv.itemconfigure(self.status_item, text=self.note or "ready")
+            self.cv.itemconfigure(self.status_item, text=self.status_text())
         except (AttributeError, tk.TclError):
             pass
 
     def relayout(self):
         self.build_all()
+
+    def clamp_on_screen(self):
+        """Keep the whole window on the screen, above the taskbar or Dock: it grows when the page,
+        size or units strip change, and a saved position may come from a bigger monitor."""
+        try:
+            r = self.root
+            x, y = r.winfo_x(), r.winfo_y()
+            # before the window is shown winfo_x/y are 0: use what geometry() asked for
+            geo = r.geometry()
+            if "+" in geo:
+                parts = geo.split("+")
+                x, y = int(parts[1]), int(parts[2])
+            nx, ny = U.clamp_position(x, y, self.cur_w, getattr(self, "_height", 300),
+                                      r.winfo_screenwidth(), r.winfo_screenheight(), sys.platform)
+            if (nx, ny) != (x, y):
+                r.geometry("+%d+%d" % (nx, ny))
+            self._remember_rect(nx, ny)
+        except (tk.TclError, ValueError, IndexError):
+            pass
+
+    def _remember_rect(self, x=None, y=None):
+        """The window's place on screen, kept in a plain tuple for the mouse-hook thread (which
+        must never call Tk)."""
+        try:
+            r = self.root
+            if x is None:
+                x, y = r.winfo_rootx(), r.winfo_rooty()
+            self._rect = (x, y, max(r.winfo_width(), self.cur_w), max(r.winfo_height(), getattr(self, "_height", 0)))
+        except tk.TclError:
+            pass
 
     # --- mouse ---------------------------------------------------------------------------
     def _button_at(self, x, y):
@@ -646,9 +748,24 @@ class KeyboardApp:
                 self._layer_changed()
             self.update_units()
             self.refresh_next()
+            self._remember_rect()
+            self._show_errors()
         except tk.TclError:
             return
         self.root.after(250, self._tick)
+
+    def _show_errors(self):
+        """A key that failed to send, or a key-watcher error: say so instead of failing silently."""
+        errs = getattr(self.sender, "errors", None)
+        err = errs.pop() if errs else None
+        if errs:
+            errs.clear()
+        obs = self.observer
+        if err is None and obs is not None and obs.last_error is not None:
+            err, obs.last_error = obs.last_error, None
+        if err is not None:
+            self.note = "a key could not be sent or read (%s)" % (str(err) or type(err).__name__)
+            self.refresh_status()
 
     # --- dragging by the handle (the handle never takes focus, the title bar might) ----------
     def _drag_start(self, e):
@@ -667,6 +784,7 @@ class KeyboardApp:
             self.settings.x, self.settings.y = self.root.winfo_x(), self.root.winfo_y()
         except tk.TclError:
             pass
+        self._remember_rect()
 
     def cycle_mode(self):
         s = self.settings
@@ -686,6 +804,7 @@ class KeyboardApp:
 
     def _size_changed(self):
         self.m = U.Metrics(self.settings.height, self.scale)
+        self.cur_w = max(self.cur_w, self.m.min_width)
         self.root.minsize(self.m.min_width, 100)
         self._resize_fonts()
         self.build_all()
@@ -707,7 +826,7 @@ class KeyboardApp:
     def _layer_changed(self):
         """The layer went on or off: show or hide the key legend on the keys."""
         self.note = ("maths layer ON: %s turns it off. Blue letters show which key types what."
-                     % self.ctl.layer.toggle_text()) if self.ctl.layer_active() else ""
+                     % self.ctl.layer.toggle_text()) if self.ctl.layer_active() else self._base_note
         self.build_all()
 
     # --- hold to repeat, and a long press on a ★ formula --------------------------------
@@ -749,9 +868,9 @@ class KeyboardApp:
 
     # --- watching the world ----------------------------------------------------------------
     def own_window(self, x, y):
-        r = self.root
-        return (r.winfo_rootx() <= x < r.winfo_rootx() + r.winfo_width()
-                and r.winfo_rooty() <= y < r.winfo_rooty() + r.winfo_height())
+        """Called on the mouse-hook thread: reads only the cached rectangle, never Tk."""
+        rx, ry, rw, rh = getattr(self, "_rect", (0, 0, 0, 0))
+        return rx <= x < rx + rw and ry - 40 <= y < ry + rh       # 40: the title bar above
 
     def start_observer(self):
         if self.observer is not None:
@@ -760,22 +879,41 @@ class KeyboardApp:
             self.observer = Observer(self.ctl.watcher_view, self.sender, own_window=self.own_window)
             self._attach_layer(self.observer)
             self.observer.start()
+            if sys.platform == "darwin":
+                self.root.after(1500, self._check_mac_permission)
         except Exception as e:
             self.observer = None
-            self.note = "not watching the physical keyboard (%s)" % e
+            self.note = self._base_note = "not watching the physical keyboard (%s)" % e
             self.refresh_status()
 
     def _attach_layer(self, observer):
         """Hook the maths layer to the key watcher. The hook thread only sets a flag; the window
         redraws from its own timer (Tk is not thread safe)."""
         layer = self.ctl.make_layer(suppressing=LayerHook(None).suppressing,
-                                    on_change=lambda: setattr(self, "_layer_dirty", True))
+                                    on_change=lambda: setattr(self, "_layer_dirty", True),
+                                    hold_ok=sys.platform.startswith("win"))
         if layer is None:
-            self.note = self.ctl.message or self.note
+            self.note = self._base_note = self.ctl.message or self.note
             return
         hook = LayerHook(layer, is_ours=observer._ours)
+        if sys.platform.startswith("win"):
+            from .layer_hook import win_still_down
+            observer.still_down = win_still_down
         layer.submit = observer.call_later
         observer.layer_hook = hook
+        inner = getattr(self.sender, "inner", self.sender)      # the real Sender behind the queue
+        if hasattr(inner, "physical_shift"):
+            inner.physical_shift = hook.physical_shift
+        hook.shift_lifted = lambda: bool(getattr(inner, "shift_lifted", False))
+
+    def _check_mac_permission(self):
+        """A Mac without the Accessibility permission types nothing and sees no keys, silently:
+        say so in the status line instead."""
+        if self._stop or mac_trusted(prompt=True) is not False:
+            return
+        self.note = "Mac: allow EquaType in Privacy & Security › Accessibility + Input Monitoring, then reopen it"
+        self._base_note = self.note
+        self.refresh_status()
 
     def stop_observer(self):
         if self.observer is not None:
@@ -784,8 +922,7 @@ class KeyboardApp:
 
     def _poll_front(self):
         while not self._stop:
-            if self.settings.mode == "auto":
-                self._latest_front = foreground_app()
+            self._latest_front = foreground_app()      # also needed to switch the layer off
             time.sleep(0.5)
 
     def _apply_front(self):
@@ -793,10 +930,18 @@ class KeyboardApp:
             return
         app = getattr(self, "_latest_front", None)
         if app is not None:
-            before = self.ctl.mode
+            before, front_before = self.ctl.mode, self.ctl.front
             self.ctl.set_front(app)
             if self.ctl.mode != before:
                 self._mode_changed()
+            if (front_before is not None and self.ctl.front != front_before
+                    and self.ctl.layer_active() and self.ctl.layer.on):
+                # another program came to the front: the layer would turn its letters into signs
+                self.ctl.layer.set_on(False)
+                self._layer_dirty = False
+                self._layer_changed()
+                self.note = "maths layer turned off: you switched to another program"
+                self.refresh_status()
         self.root.after(500, self._apply_front)
 
     def close(self):
@@ -813,7 +958,34 @@ class KeyboardApp:
 
 
 def main():
-    enable_dpi_awareness()
-    root = tk.Tk()
-    KeyboardApp(root, settings=S.load())
-    root.mainloop()
+    try:
+        enable_dpi_awareness()
+        root = tk.Tk()
+        if sys.platform == "darwin":
+            root.withdraw()             # the no-focus window style only works before the first show
+        KeyboardApp(root, settings=S.load())
+        root.mainloop()
+    except Exception:
+        report_crash()
+        raise
+
+
+def report_crash():
+    """The double-click app has no console: show the error and keep it in crash.log."""
+    import traceback
+    msg = traceback.format_exc()
+    log = os.path.join(S.config_dir(), "crash.log")
+    try:
+        os.makedirs(S.config_dir(), exist_ok=True)
+        with open(log, "w", encoding="utf-8") as f:
+            f.write(msg)
+    except OSError:
+        log = "(could not write crash.log)"
+    try:
+        from tkinter import messagebox
+        r = tk.Tk()
+        r.withdraw()
+        messagebox.showerror("EquaType could not start", msg[-1500:] + "\n\nSaved in " + log)
+        r.destroy()
+    except Exception:
+        pass

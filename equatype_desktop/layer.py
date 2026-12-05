@@ -9,7 +9,6 @@ to do. The answer is PASS (let the app have the key), SWALLOW (we dealt with it,
 the app) or TOGGLED (the layer hotkey: hide it too). Where the OS cannot hide keys (Linux/X11)
 the glue runs in fallback mode: the key reaches the app, then we send Backspace and the sign.
 """
-import time
 from dataclasses import dataclass
 
 from . import layermap as LM
@@ -51,7 +50,7 @@ def parse_chord(text):
     if len(set(mods)) != len(mods) or any(m not in ("ctrl", "shift", "cmd") for m in mods):
         return None
     if len(key) == 1:
-        if not (key.isalpha() or key.isdigit() or key in "`-=[]\\;',./") or not mods:
+        if not (key.isalpha() or key.isdigit()) or not mods:      # punctuation: no fixed key code on every layout
             return None
         if mods == ["shift"]:
             return None                          # Shift+letter is ordinary typing
@@ -74,7 +73,7 @@ class LayerCore:
     MAX_ERRORS = 5
 
     def __init__(self, keymap, typer, send=None, toggle=DEFAULT_TOGGLE, hold="", suppressing=True,
-                 tab_next=True, next_open=None, submit=None, on_change=None, clock=time.monotonic):
+                 tab_next=True, next_open=None, submit=None, on_change=None):
         self.keymap = keymap
         self.typer, self.send = typer, send
         self.suppressing = suppressing
@@ -90,7 +89,6 @@ class LayerCore:
         self.broken = False
         self.errors = 0
         self._swallowed = set()                  # keys whose press we hid: hide their release too
-        self.clock = clock
 
     # --- state -------------------------------------------------------------------------
     @property
@@ -186,10 +184,35 @@ class LayerCore:
 
     # --- doing ---------------------------------------------------------------------------
     def _run(self, fn, ev):
+        """The decision (hide or not) is made on the OS hook thread; the typing is handed to the
+        Observer's worker (submit), in order with the keys it has seen, so the hook never waits."""
         if self.suppressing:
-            fn(ev)                                # the key never reached the app: just type
+            # The key never reached the app: just type. If Shift is held (the second sign), the
+            # app would see our Left arrows as Shift+Left (a selection) and our plain letters in
+            # capitals ("lim" -> "LIM"), so the Sender lifts Shift around the sign and puts it
+            # back if the finger is still on it.
+            lift = "shift" in generic(ev.mods) and hasattr(self.send, "lift_shift")
+
+            def work():
+                if lift:
+                    self.send.lift_shift()
+                try:
+                    fn(ev)
+                finally:
+                    if lift:
+                        self.send.restore_shift()
         else:
-            self.submit(lambda: (self._erase_raw(), fn(ev)))   # it did: remove it first
+            def work():                           # it did reach the app: remove it first
+                self._erase_raw()
+                fn(ev)
+        self.submit(lambda: self._guarded(work))
+
+    def _guarded(self, work):
+        try:
+            work()
+        except Exception:
+            self._fail()
+            raise
 
     def _erase_raw(self):
         if self.send is not None:

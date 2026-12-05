@@ -5,8 +5,9 @@ anywhere. app.py draws what these compute."""
 KEY_H = {"small": 40, "medium": 54, "large": 68}
 KEY_PT = {"small": 12, "medium": 14, "large": 17}
 UI_PT = {"small": 9, "medium": 10, "large": 12}
+BADGE_PT = {"small": 8, "medium": 8, "large": 9}   # the maths layer's corner legend (bold UI font)
 BASE_WIDTH = 860          # default window width at 96 dpi
-MIN_WIDTH = 640
+MIN_WIDTH = {"small": 600, "medium": 640, "large": 760}
 
 
 class Metrics:
@@ -27,8 +28,10 @@ class Metrics:
         self.key_pt = KEY_PT[height]
         self.ui_pt = UI_PT[height]
         self.pop_pt = int(round(KEY_PT[height] * 1.9))
+        self.badge_pt = BADGE_PT[height]
+        self.badge_dy = s(round(0.10 * KEY_H[height]))      # main label shift when a badge is shown
         self.width = s(BASE_WIDTH)
-        self.min_width = s(MIN_WIDTH)
+        self.min_width = s(MIN_WIDTH[height])
 
     def content_height(self, n_rows, units=False):
         h = self.pad + self.bar_h + self.gap + self.tab_h + self.gap
@@ -160,3 +163,47 @@ def pick_family(platform, available, kind):
 def scale_for_dpi(pixels_per_inch):
     """UI scale from the screen's dpi, never below 1 (Tk reports ~96 on a 100% screen)."""
     return max(1.0, min(4.0, pixels_per_inch / 96.0))
+
+
+def badge_anchor(rect, m):
+    """Top-right anchor (anchor="ne") of a key's corner badge: inside the rounded corner."""
+    x1, y1, x2, y2 = rect
+    return x2 - max(5, m.radius // 2), y1 + 2
+
+
+def badge_clear(rect, m, badge_wh, label_wh, label_dy):
+    """True when the badge box (top-right) and the centred main label (moved down by label_dy)
+    do not overlap and both stay inside the key. Sizes are (width, height) in pixels."""
+    x1, y1, x2, y2 = rect
+    bx2, by1 = badge_anchor(rect, m)
+    bx1, by2 = bx2 - badge_wh[0], by1 + badge_wh[1]
+    cx, cy = (x1 + x2) / 2, (y1 + y2) / 2 + label_dy
+    lx1, lx2 = cx - label_wh[0] / 2, cx + label_wh[0] / 2
+    ly1, ly2 = cy - label_wh[1] / 2, cy + label_wh[1] / 2
+    inside = bx1 >= x1 and ly2 <= y2
+    apart = bx1 >= lx2 or by2 <= ly1
+    return inside and apart
+
+
+def clamp_position(x, y, w, h, screen_w, screen_h, platform):
+    """Where the window may sit so all of it is on screen: below the Mac menu bar, above the
+    Windows taskbar or the Dock, with room for the title bar."""
+    mac = platform == "darwin"
+    top = 25 if mac else 0
+    chrome = 28 if mac else 32                    # the title bar above the content
+    reserve = 90 if mac else (50 if platform.startswith("win") else 40)
+    y_max = max(top, screen_h - reserve - chrome - h)
+    x_max = max(0, screen_w - w - 8)
+    return max(-w + 120, min(x, x_max)), max(top, min(y, y_max))
+
+
+def fit_top_bar(chip_widths, title_w, hint_w, width, pad, gap):
+    """What the top bar has room for, left to right: (show_title, show_hint, chips_fit).
+    The option chips are right-aligned; the title and the "drag here" hint only show when they
+    do not run under the first chip."""
+    chips = sum(chip_widths) + gap * (len(chip_widths) - 1)
+    first_chip_x = width - pad - chips
+    title_end = pad + 4 + title_w
+    show_title = title_end + pad <= first_chip_x
+    show_hint = show_title and title_end + pad + hint_w + pad <= first_chip_x
+    return show_title, show_hint, first_chip_x >= pad + 40

@@ -47,11 +47,21 @@ class AsyncSender:
     def key(self, name, times=1):
         self._put("key", name, times)
 
-    def equation_start(self):
-        self._put("equation_start")
+    def equation_start(self, app=None):
+        self._put("equation_start", app)
 
-    def equation_build(self):
-        self._put("equation_build")
+    def equation_build(self, app=None):
+        self._put("equation_build", app)
+
+    def lift_shift(self):
+        self._put("lift_shift")
+
+    def restore_shift(self):
+        self._put("restore_shift")
+
+    @property
+    def shift_lifted(self):
+        return bool(getattr(self.inner, "shift_lifted", False))
 
     @property
     def busy_until(self):

@@ -71,5 +71,5 @@ jobs:
           gh release delete preview --cleanup-tag -y || true
           gh release create preview out/*.zip --prerelease --target "${{ github.sha }}" \
             --title "EquaType preview" \
-            --notes "Preview builds (unsigned). Windows: unzip, run EquaType.exe (SmartScreen: More info, Run anyway). Mac: unzip, right-click EquaType.app, Open (Gatekeeper), then allow Accessibility in System Settings, Privacy and Security. Built from ${{ github.sha }}."
+            --notes "Preview builds (unsigned). Windows: unzip, run EquaType.exe (SmartScreen: More info, Run anyway). Mac (Apple silicon): unzip, move EquaType.app to Applications, open it, then System Settings > Privacy and Security > Open Anyway (macOS 14 and older: Control-click > Open); then allow EquaType under Accessibility and Input Monitoring and reopen it. See the README. Built from ${{ github.sha }}."
           gh release view preview --json assets --jq '.assets[]|"\(.name) \(.size)"'

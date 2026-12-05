@@ -36,6 +36,8 @@ root.geometry("+80+80")
 def new_app(theme, **kw):
     for w in root.winfo_children():
         w.destroy()
+    kw.setdefault("x", 80)
+    kw.setdefault("y", 60)                          # a known place, clear of the taskbar and Dock
     settings = S.Settings(mode=kw.pop("mode", "word"), theme=theme, **kw)
     doc = FakeDoc()
     app = KeyboardApp(root, sender=doc, settings=settings, start_observer=False, poll=False,
@@ -62,7 +64,7 @@ def release(w):
 
 for theme in ("light", "dark", "amoled"):
     app, doc = new_app(theme)
-    for p in (range(len(G.PAGE_NAMES)) if theme == "light" else (0, 2, 5)):
+    for p in (range(len(G.PAGE_NAMES)) if theme != "amoled" else (0, 2, 5)):
         app.show_page(p)
         shot("%s_page%d" % (theme, p))
     app._stop = True
@@ -110,5 +112,77 @@ app._stop = True
 app, doc = new_app("light", height="small", width=700)
 app.show_page(0)
 shot("light_small_narrow")
+app._stop = True
+
+
+def layer_on(app):
+    app.ctl.make_layer(suppressing=True)
+    app.ctl.layer.toggle()
+    app._layer_changed()
+
+
+def second_on(app):
+    app.press(next(c for c, _ in app.cells if c.action == G.SECOND))
+
+
+# every size, with the maths layer legend and with 2nd on (the corner labels must never collide)
+for height in ("small", "medium", "large"):
+    for theme in ("light", "dark"):
+        app, doc = new_app(theme, height=height)
+        for p in (0, 1, 4, 5):
+            app.show_page(p)
+            shot("%s_%s_page%d" % (theme, height, p))
+        layer_on(app)
+        for p in (0, 1, 2, 4, 5, 6):
+            app.show_page(p)
+            shot("%s_%s_layer_page%d" % (theme, height, p))
+        app.show_page(1)
+        second_on(app)
+        shot("%s_%s_layer_2nd_page1" % (theme, height))
+        app._stop = True
+
+for height in ("small", "large"):
+    app, doc = new_app("amoled", height=height)
+    layer_on(app)
+    for p in (0, 4):
+        app.show_page(p)
+        shot("amoled_%s_layer_page%d" % (height, p))
+    app._stop = True
+
+app, doc = new_app("light")
+for p in (0, 2, 5, 7):
+    app.show_page(p)
+    second_on(app)
+    shot("light_2nd_page%d" % p)
+    second_on(app)                                   # off again
+layer_on(app)
+for p in (3, 7, 8):
+    app.show_page(p)
+    shot("light_layer_page%d" % p)
+app.show_page(6)
+app.ctl.typer.eq.saw_text("v = 9.8")
+app.update_units()
+shot("light_layer_units_page6")
+app._stop = True
+
+for height in ("small", "medium", "large"):          # the top bar at the narrowest window
+    from equatype_desktop import ui_layout as UL
+    w = UL.Metrics(height).min_width
+    app, doc = new_app("light", height=height, width=w, mode="auto")
+    layer_on(app)
+    app.show_page(4)
+    shot("light_%s_minwidth_layer_page4" % height)
+    top = max((wd for _, wd in app.cells if getattr(wd, "bubble", False)),
+              key=lambda wd: (-wd.rect[1], wd.rect[0]))
+    top.event_generate("<ButtonPress-1>")
+    root.update()
+    shot("light_%s_minwidth_rightmost_bubble" % height)
+    release(top)
+    app._stop = True
+
+app, doc = new_app("dark")
+app.note = "Mac: allow EquaType in Privacy & Security › Accessibility + Input Monitoring, then reopen it"
+app.refresh_status()
+shot("dark_long_status_note")
 app._stop = True
 root.destroy()
