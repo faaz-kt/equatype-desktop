@@ -21,6 +21,7 @@ import tkinter.font as tkfont
 from . import engine as EN
 from . import grid as G
 from . import settings as S
+from . import screens as SC
 from . import ui_layout as U
 from .controller import Controller, NullSender
 from .layer_hook import LayerHook
@@ -424,7 +425,7 @@ class KeyboardApp:
         self.cv.configure(width=W, height=height)
         self.root.geometry("%dx%d" % (W, height))
         self._height = height
-        self.clamp_on_screen()
+        self.clamp_on_screen(grow_only=True)
         self.refresh_next()
 
     def _add_cell(self, cell, r):
@@ -550,24 +551,44 @@ class KeyboardApp:
     def relayout(self):
         self.build_all()
 
-    def clamp_on_screen(self):
-        """Keep the whole window on the screen, above the taskbar or Dock: it grows when the page,
-        size or units strip change, and a saved position may come from a bigger monitor."""
+    def clamp_on_screen(self, grow_only=False):
+        """Keep the whole window on the monitor it is on, above the taskbar or Dock. Runs at
+        startup and after a size change; after the window merely grew (grow_only) it only moves
+        up, never sideways, so a window on a second monitor stays there."""
         try:
             r = self.root
             x, y = r.winfo_x(), r.winfo_y()
             # before the window is shown winfo_x/y are 0: use what geometry() asked for
-            geo = r.geometry()
-            if "+" in geo:
-                parts = geo.split("+")
-                x, y = int(parts[1]), int(parts[2])
-            nx, ny = U.clamp_position(x, y, self.cur_w, getattr(self, "_height", 300),
-                                      r.winfo_screenwidth(), r.winfo_screenheight(), sys.platform)
+            pos = U.parse_geometry_pos(r.geometry())
+            if pos is not None:
+                x, y = pos
+            w, h = self.cur_w, getattr(self, "_height", 300)
+            chrome = self._chrome_height()
+            area = SC.work_area(x, y, w, h)
+            if area is not None:
+                nx, ny = U.clamp_in_area(x, y, w, h, area, chrome)
+            else:
+                nx, ny = U.clamp_position(x, y, w, h, r.winfo_screenwidth(), r.winfo_screenheight(),
+                                          sys.platform, self.scale, chrome)
+            if grow_only:
+                nx, ny = U.grow_only((x, y), (nx, ny))
             if (nx, ny) != (x, y):
                 r.geometry("+%d+%d" % (nx, ny))
             self._remember_rect(nx, ny)
         except (tk.TclError, ValueError, IndexError):
             pass
+
+    def _chrome_height(self):
+        """The title bar's real height when the window is shown, else a scaled guess."""
+        try:
+            r = self.root
+            if r.winfo_ismapped():
+                d = r.winfo_rooty() - r.winfo_y()
+                if 0 < d < 200:
+                    return d
+        except tk.TclError:
+            pass
+        return U.default_chrome(sys.platform, self.scale)
 
     def _remember_rect(self, x=None, y=None):
         """The window's place on screen, kept in a plain tuple for the mouse-hook thread (which
@@ -775,7 +796,8 @@ class KeyboardApp:
         if self._drag is None:
             return
         x, y = G.drag_position(self._drag[:2], self._drag[2:], (e.x_root, e.y_root),
-                               (self.root.winfo_screenwidth(), self.root.winfo_screenheight()))
+                               SC.virtual_bounds() or (0, 0, self.root.winfo_screenwidth(),
+                                                       self.root.winfo_screenheight()))
         self.root.geometry("+%d+%d" % (x, y))
 
     def _drag_end(self, e):
@@ -808,6 +830,7 @@ class KeyboardApp:
         self.root.minsize(self.m.min_width, 100)
         self._resize_fonts()
         self.build_all()
+        self.clamp_on_screen()
 
     def cycle_height(self):
         self.settings.height = S.cycle(self.settings.height, S.HEIGHTS)
@@ -895,7 +918,7 @@ class KeyboardApp:
         if layer is None:
             self.note = self._base_note = self.ctl.message or self.note
             return
-        hook = LayerHook(layer, is_ours=observer._ours)
+        hook = LayerHook(layer, is_ours=observer._time_ours)
         if sys.platform.startswith("win"):
             from .layer_hook import win_still_down
             observer.still_down = win_still_down

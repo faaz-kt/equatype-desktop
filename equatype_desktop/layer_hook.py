@@ -11,6 +11,7 @@ hook really hides the key) is checked on the Windows CI runner by tests/inject/r
 """
 import os
 import sys
+import threading
 
 from . import layer as LY
 from .layer import KeyEv, PASS
@@ -58,6 +59,7 @@ class WinTranslator:
         self.to_char = to_char                  # (vk, scan, shift) -> str or None
         self.mods = set()
         self.held = set()
+        self._lock = threading.Lock()           # mods is read from the sender thread too
 
     def event(self, msg, vk, scan):
         """-> (is_down, KeyEv). Updates the state."""
@@ -65,7 +67,8 @@ class WinTranslator:
         name = win_name(vk)
         mods_before = frozenset(self.mods)
         if vk in WIN_MODS:
-            (self.mods.add if down else self.mods.discard)(name)
+            with self._lock:
+                (self.mods.add if down else self.mods.discard)(name)
         repeat = down and name in self.held
         (self.held.add if down else self.held.discard)(name)
         char = None
@@ -77,14 +80,19 @@ class WinTranslator:
         """A modifier whose release we never saw (Ctrl+Alt+Del, Win+L, a UAC prompt: the hook is
         not called on the secure desktop): drop it. Without this a stuck Ctrl would turn Shift+Y
         into the layer hotkey and make every mapped key look like a shortcut."""
-        for name in list(self.mods):
+        with self._lock:
+            names = list(self.mods)
+        for name in names:
             if not still_down(name):
-                self.mods.discard(name)
+                with self._lock:
+                    self.mods.discard(name)
                 self.held.discard(name)
 
     def shift_down(self):
         """The Shift keys physically down, as {'shift_l', 'shift_r'} (our own keys never count)."""
-        return {m for m in self.mods if m.startswith("shift")}
+        with self._lock:
+            mods = set(self.mods)
+        return {m for m in mods if m.startswith("shift")}
 
 
 _U32 = None
@@ -231,6 +239,7 @@ class LayerHook:
         self._win = win or WinTranslator(win_to_char)
         self._mods = set()                       # fallback: modifiers seen by the observer
         self._deferred = None                    # macOS: the Observer's work for the event in hand
+        self._last_ours = None                   # was the event in hand sent by a program? None = unknown
         self.shift_lifted = lambda: False        # Windows: True while the Sender has Shift lifted
         self.still_down = win_still_down         # Windows: is this modifier really still down?
 
@@ -251,6 +260,12 @@ class LayerHook:
         self._deferred = fn
         return True
 
+    def event_ours(self):
+        """For the Observer, called on the hook thread right after win_filter / inside
+        mac_intercept for the same event: True = injected by a program (us), False = a real key,
+        None = this platform cannot tell (use the time window)."""
+        return self._last_ours
+
     def physical_shift(self):
         """Windows: the Shift keys physically held (for output.Sender.restore_shift)."""
         return self._win.shift_down()
@@ -268,10 +283,12 @@ class LayerHook:
         normal; suppress_event() = the app never sees the key. Must be fast and never raise
         except through suppress_event."""
         decision = PASS
+        self._last_ours = None
         try:
             self.alive = True
             vk = data.vkCode
             injected = bool(data.flags & LLKHF_INJECTED)
+            self._last_ours = injected
             if vk == VK_PACKET or vk == VK_UNASSIGNED or (injected and (vk in OUR_VKS or self.is_ours())):
                 return True
             lifted = self.shift_lifted()
@@ -298,6 +315,7 @@ class LayerHook:
     def mac_intercept(self, event_type, event):
         """pynput: return the event to let it through, None to hide it from the app."""
         pending, self._deferred = self._deferred, None
+        self._last_ours = None
         hidden = False
         try:
             hidden = self._mac_decide(event_type, event)
@@ -314,7 +332,9 @@ class LayerHook:
         try:
             self.alive = True
             import Quartz as Q
-            if Q.CGEventGetIntegerValueField(event, 41) == os.getpid():       # sent by us
+            ours = Q.CGEventGetIntegerValueField(event, 41) == os.getpid()    # sent by us
+            self._last_ours = ours
+            if ours:
                 return False
             if event_type not in (KEYDOWN, KEYUP, FLAGSCHANGED):
                 return False

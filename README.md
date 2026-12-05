@@ -50,11 +50,12 @@ macOS warn you the first time. That is expected.
    instead Control-click the app → **Open** → **Open**.)
 3. Give it the two permissions it needs to press keys and see your typing: **System Settings →
    Privacy & Security → Accessibility**, then **Input Monitoring**. In each list click **+**,
-   pick **EquaType** from Applications and switch it on. Then quit EquaType (click its window,
-   press Cmd + Q) and open it again. Until you do this it types nothing; the line at the bottom
+   pick **EquaType** from Applications and switch it on. Then quit EquaType (click the red close
+   button on its window, or right-click EquaType in the Dock → **Quit**; Cmd + Q would quit
+   whichever app is in front, because EquaType never takes the focus) and open it again. Until you do this it types nothing; the line at the bottom
    of its window reminds you.
-4. In **Auto** mode macOS may ask *"EquaType wants access to control System Events"*. Click
-   **Allow**: that is how it sees whether Word is in front. If you click Don't Allow, pick
+4. In **Auto** mode macOS may (rarely) ask *"EquaType wants access to control System Events"*.
+   Click **Allow**: that is its backup way of seeing whether Word is in front. If you click Don't Allow, pick
    **Word** or **Plain** with the mode button yourself.
 5. After downloading a newer version, remove the old EquaType from both permission lists
    (select it, click **−**) and add the new one, or the permissions will not work.
@@ -160,8 +161,8 @@ You can also drag the window's left or right edge to make it wider or narrower.
 ### The buttons in the top bar
 
 - **Auto · Word / Word / Plain / LaTeX**: the output mode (tap to cycle).
-- **Size S / M / L**: key size. Ctrl + plus / Ctrl + minus do the same while the keyboard
-  window is the active window.
+- **Size S / M / L**: key size (tap to cycle). The window never takes the focus from your
+  document, so use this button rather than a keyboard shortcut.
 - **Light / Dark / Amoled**: colours.
 - **Units ✓**: the units strip on or off.
 - **Σ Layer**: the maths layer (same as Ctrl + Shift + Y).
@@ -199,7 +200,15 @@ back to the defaults. If EquaType ever fails to start, it shows the error and sa
 - If Word runs "as administrator", EquaType must be started the same way, or Windows stops it
   from typing into Word.
 - On Linux the maths layer cannot hide a key: the letter appears and is replaced a moment later.
-- Untested by a person: real Word (Windows and Mac), the window's focus behaviour, a real Mac.
+- Untested by a person so far (please report what you see): typing into real Word on Windows
+  and on a Mac, the build shortcuts in real Word and PowerPoint, whether the window keeps the
+  focus off Word, and the window's placement on several monitors or at 125–150 % display
+  scaling.
+- On a Mac, the key-watching library (pynput) has a known rare crash on some newer macOS
+  versions, sometimes set off by Caps Lock. If EquaType closes by itself, note what you
+  pressed and report it; `crash.log` (see "Where settings are saved") may say more.
+- On Windows a rare dropped character has been seen in automated tests (well under 1 in 50
+  runs, not reproduced in 300 later runs). If a character goes missing, press reset.
 
 ## Tests
 

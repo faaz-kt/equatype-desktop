@@ -288,6 +288,7 @@ class Observer:
         self._worker = None
         self.last_error = None
         self.still_down = None              # Windows: name -> is that modifier really down?
+        self._event_ours = None             # per event: True/False from the OS hook, None = unknown
 
     # The OS calls on_press from its own hook thread. Typing from inside that callback hangs
     # pynput on Linux and can time out the hook on Windows/macOS, so real use hands each
@@ -348,35 +349,61 @@ class Observer:
             self._q.put(None)
             self._worker = self._q = None
 
-    def _ours(self):
+    def _time_ours(self):
+        """Fallback guess: a key arriving while we are sending (or just after) is one of ours."""
         return self.sender is not None and self.clock() < self.sender.busy_until
+
+    def _ours(self):
+        """Is the key event in hand one we sent ourselves? Decided per event where the OS says so
+        (Windows: LLKHF_INJECTED; macOS: the sending process id), so a real key typed while a
+        sign is still being sent is counted, and a late key of ours is not. The time window is
+        only the fallback (Linux, or no layer hook)."""
+        if self._event_ours is not None:
+            return self._event_ours
+        return self._time_ours()
 
     def call_later(self, fn):
         """Run fn on the worker thread, in order with the other actions (the layer's fallback)."""
         self._submit(("call", fn))
 
     # pynput stops a listener for good if a callback raises: never let one escape.
-    def on_press(self, key):
+    def on_press(self, key, injected=None):
+        # pynput >= 1.8 passes `injected` itself; older versions call on_press(key) only.
         try:
             hook = self.layer_hook
-            if hook is not None and hook.defer_observer(lambda: self._on_press_safe(key)):
+            if hook is not None and hook.defer_observer(lambda: self._on_press_safe(key, injected)):
                 return                                  # macOS: run after the layer has decided
-            self._on_press(key)
+            self._on_press_event(key, injected)
         except Exception as e:
             self.last_error = e
 
-    def _on_press_safe(self, key):
+    def _on_press_safe(self, key, injected=None):
         try:
-            self._on_press(key)
+            self._on_press_event(key, injected)
         except Exception as e:
             self.last_error = e
+
+    def _on_press_event(self, key, injected=None):
+        ours = None
+        if self.layer_hook is not None:
+            ours = self.layer_hook.event_ours()         # what the OS hook saw for this very event
+        if ours is None and injected is not None:
+            ours = bool(injected)
+        self._event_ours = ours
+        try:
+            self._on_press(key)
+        finally:
+            self._event_ours = None
 
     def _forget_stuck(self):
         """A Ctrl/Alt whose release we never saw (Ctrl+Alt+Del, Win+L): drop it, or every key
         after it would reset the picture."""
         if self.still_down is None:
             return
-        for group in (self._mods, self._alt, self._shift):
+        groups = [self._mods, self._alt]
+        if not getattr(self.sender, "shift_lifted", False):
+            groups.append(self._shift)                  # Shift is only lifted by us: still held
+        for group in groups:
             for n in list(group):
                 if not self.still_down(n):
                     group.discard(n)

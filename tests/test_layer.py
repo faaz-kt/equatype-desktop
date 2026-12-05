@@ -783,3 +783,116 @@ def test_review_small_fixes():
     assert ty.scripting()
     ty.saw_text(" ")
     assert not ty.scripting()
+
+
+# --- per-event "ours" (cycle-2 review): decided by the OS flag, not a time window --------------
+
+def test_windows_real_key_while_sending_is_counted_and_injected_one_is_not():
+    """A real Backspace typed while a sign is still being sent reached Word, so the model must
+    count it; a late key of ours (injected) must not be counted even after the window closed."""
+    doc = FakeDoc()
+    ty = Typer(doc, "word")
+    c = LayerCore(KEYMAP, ty, send=doc, next_open=lambda: False)
+    hook = LH.LayerHook(c, platform="win32", win=LH.WinTranslator(fake_to_char))
+    hook.still_down = lambda name: True
+    hook.attach(FakeListener())
+
+    class Busy:
+        busy_until = 1e18                               # the time window says "ours" forever
+        shift_lifted = False
+    obs = O.Observer(ty, Busy(), layer_hook=hook)
+
+    def press(vk, flags, pk):
+        assert hook.win_filter(LH.WM_KEYDOWN, D(vk, flags)) is True   # not hidden
+        obs.on_press(pk)                                 # pynput: same thread, same event
+    press(0x31, 0, PK("1"))                              # a real key, during "busy"
+    assert ty.eq.before == "1"
+
+    class Idle:
+        busy_until = 0.0                                 # the time window says "not ours"
+        shift_lifted = False
+    obs.sender = Idle()
+    hook.is_ours = lambda: True
+    press(0x32, LH.LLKHF_INJECTED, PK("2"))              # one of ours, arriving late
+    assert ty.eq.before == "1"
+
+
+def test_mac_event_from_our_process_is_ours_and_others_are_not(monkeypatch):
+    doc = FakeDoc()
+    ty = Typer(doc, "word")
+    c = LayerCore(KEYMAP, ty, send=doc, next_open=lambda: False)
+    hook = LH.LayerHook(c, platform="darwin")
+    pids = {"x": os.getpid(), "y": os.getpid() + 1}
+
+    def decide(et, ev):                                  # stands in for Quartz's field 41
+        hook._last_ours = pids[ev] == os.getpid()
+        return False
+    hook._mac_decide = decide
+
+    class Busy:
+        busy_until = 1e18
+        shift_lifted = False
+    obs = O.Observer(ty, Busy(), layer_hook=hook)
+    obs.on_press(PK("y")); hook.mac_intercept(LH.KEYDOWN, "y")   # real key while busy: counted
+    obs.on_press(PK("x")); hook.mac_intercept(LH.KEYDOWN, "x")   # ours: not counted
+    assert ty.eq.before == "y"
+
+
+def test_linux_falls_back_to_the_time_window():
+    ty = Typer(FakeDoc(), "word")
+    c = LayerCore(KEYMAP, ty, send=FakeDoc(), next_open=lambda: False)
+    hook = LH.LayerHook(c, platform="linux")
+
+    class Busy:
+        busy_until = 1e18
+        shift_lifted = False
+    obs = O.Observer(ty, Busy(), layer_hook=hook)
+    obs.on_press(PK("1"))
+    assert ty.eq.before == ""                            # no OS flag: treated as ours
+
+
+def test_pynput_injected_argument_is_used_without_a_hook():
+    ty = Typer(FakeDoc(), "word")
+
+    class Busy:
+        busy_until = 1e18
+        shift_lifted = False
+    obs = O.Observer(ty, Busy())
+    obs.on_press(PK("1"), False)                         # pynput >= 1.8: a real key
+    obs.on_press(PK("2"), True)                          # injected
+    assert ty.eq.before == "1"
+
+
+def test_shift_is_not_forgotten_while_we_lifted_it():
+    ty = Typer(FakeDoc(), "word")
+
+    class Lifted:
+        busy_until = 0.0
+        shift_lifted = True
+    obs = O.Observer(ty, Lifted())
+    obs.still_down = lambda name: False                  # GetAsyncKeyState: everything up
+    obs._shift.add("shift"); obs._mods.add("ctrl")
+    obs._forget_stuck()
+    assert obs._shift == {"shift"} and obs._mods == set()
+    obs.sender.shift_lifted = False
+    obs._forget_stuck()
+    assert obs._shift == set()
+
+
+def test_shift_down_is_safe_while_the_hook_changes_mods():
+    import threading
+    w = LH.WinTranslator(fake_to_char)
+    stop = []
+
+    def hook_thread():
+        while not stop:
+            w.event(LH.WM_KEYDOWN, 0xA0, 0); w.event(LH.WM_KEYUP, 0xA0, 0)
+            w.event(LH.WM_KEYDOWN, 0xA2, 0); w.event(LH.WM_KEYUP, 0xA2, 0)
+    t = threading.Thread(target=hook_thread, daemon=True)
+    t.start()
+    try:
+        for _ in range(20000):
+            w.shift_down()                               # must never raise
+    finally:
+        stop.append(1)
+        t.join(2)

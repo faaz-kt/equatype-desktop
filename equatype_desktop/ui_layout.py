@@ -185,16 +185,71 @@ def badge_clear(rect, m, badge_wh, label_wh, label_dy):
     return inside and apart
 
 
-def clamp_position(x, y, w, h, screen_w, screen_h, platform):
-    """Where the window may sit so all of it is on screen: below the Mac menu bar, above the
-    Windows taskbar or the Dock, with room for the title bar."""
+def default_chrome(platform, scale=1.0):
+    """Height of the title bar above the content, when it cannot be measured yet."""
+    return int(round((28 if platform == "darwin" else 32) * scale))
+
+
+def clamp_position(x, y, w, h, screen_w, screen_h, platform, scale=1.0, chrome=None):
+    """Fallback when the OS cannot say where the monitors are: keep the window on the primary
+    screen, below the Mac menu bar, above the Windows taskbar or the Dock, with room for the
+    title bar. Reserves grow with the display scale (a 150 % taskbar is ~72 px, not 48)."""
     mac = platform == "darwin"
-    top = 25 if mac else 0
-    chrome = 28 if mac else 32                    # the title bar above the content
-    reserve = 90 if mac else (50 if platform.startswith("win") else 40)
+    top = int(round((25 if mac else 0) * scale))
+    if chrome is None:
+        chrome = default_chrome(platform, scale)
+    reserve = int(round((90 if mac else (50 if platform.startswith("win") else 40)) * scale))
     y_max = max(top, screen_h - reserve - chrome - h)
     x_max = max(0, screen_w - w - 8)
     return max(-w + 120, min(x, x_max)), max(top, min(y, y_max))
+
+
+def pick_area(areas, x, y, w, h):
+    """The monitor area the window is on: the one holding its centre, else the nearest one."""
+    if not areas:
+        return None
+    cx, cy = x + w / 2, y + 10
+    for a in areas:
+        if a[0] <= cx < a[2] and a[1] <= cy < a[3]:
+            return a
+
+    def dist(a):
+        dx = max(a[0] - cx, 0, cx - a[2])
+        dy = max(a[1] - cy, 0, cy - a[3])
+        return dx * dx + dy * dy
+    return min(areas, key=dist)
+
+
+def clamp_in_area(x, y, w, h, area, chrome):
+    """Keep a window (frame top-left x, y; content w x h under a title bar `chrome` px tall)
+    inside one monitor's usable area (left, top, right, bottom). Coordinates may be negative:
+    a monitor to the left of or above the main one."""
+    l, t, r, b = area
+    x = max(l, min(x, r - w)) if w <= r - l else l
+    y_max = b - chrome - h
+    y = max(t, min(y, y_max)) if y_max >= t else t
+    return x, y
+
+
+def parse_geometry_pos(geo):
+    """The x, y of a Tk geometry string: "860x400+80+600", "860x400+-1500+200" (a monitor to the
+    left) or "+80+600". None if it has no position."""
+    import re
+    mt = re.search(r"([+-])(-?\d+)([+-])(-?\d+)$", geo or "")
+    if not mt:
+        return None
+    x, y = int(mt.group(2)), int(mt.group(4))
+    if mt.group(1) == "-" and x >= 0:
+        x = -x
+    if mt.group(3) == "-" and y >= 0:
+        y = -y
+    return x, y
+
+
+def grow_only(old, new):
+    """After the window got taller (a page with more rows, the units strip): move it up only if
+    its bottom now runs off the monitor. Never moves it sideways or down."""
+    return old[0], min(old[1], new[1])
 
 
 def fit_top_bar(chip_widths, title_w, hint_w, width, pad, gap):

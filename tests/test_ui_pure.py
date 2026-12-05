@@ -317,3 +317,55 @@ def test_legend_follows_second_and_only_names_the_sign_typed():
     assert ctl.legend_for(plus) == ""                  # + is not on the layer (±, its 2nd, is)
     ctl.second = True
     assert ctl.legend_for(plus) == "⇧M"
+
+
+def test_window_stays_on_its_own_monitor():
+    """Cycle-2 review: the clamp used the primary screen only, so a window on a second monitor
+    (even one left of the main one, at negative x) was pulled back on every page change."""
+    from equatype_desktop import ui_layout as U
+    left = (-1920, 0, 0, 1040)                   # a monitor left of the main one, taskbar at 1040
+    main = (0, 0, 1920, 1040)
+    assert U.pick_area([main, left], -1500, 200, 860, 400) == left
+    assert U.clamp_in_area(-1500, 200, 860, 400, left, 32) == (-1500, 200)
+    # off the bottom of that monitor: moved up above its taskbar, not over to the main screen
+    x, y = U.clamp_in_area(-1500, 900, 860, 400, left, 45)
+    assert x == -1500 and y + 45 + 400 <= 1040
+    # a saved position from a monitor that is gone: the nearest monitor takes it
+    gone = U.pick_area([main], 3000, 200, 860, 400)
+    assert gone == main and U.clamp_in_area(3000, 200, 860, 400, gone, 32)[0] == 1920 - 860
+
+
+def test_fallback_clamp_scales_the_taskbar_with_dpi():
+    from equatype_desktop import ui_layout as U
+    _, y1 = U.clamp_position(80, 10000, 860, 580, 1920, 1080, "win32", 1.0)
+    _, y15 = U.clamp_position(80, 10000, 860, 580, 1920, 1080, "win32", 1.5)
+    assert y1 - y15 == (50 + 32) * 0.5          # 150 %: taskbar 75 px and title bar 48 px
+
+
+def test_growing_only_moves_the_window_up():
+    from equatype_desktop import ui_layout as U
+    assert U.grow_only((-1500, 300), (0, 200)) == (-1500, 200)
+    assert U.grow_only((-1500, 300), (0, 600)) == (-1500, 300)
+
+
+def test_geometry_position_parsing():
+    from equatype_desktop import ui_layout as U
+    assert U.parse_geometry_pos("860x400+-1500+200") == (-1500, 200)
+    assert U.parse_geometry_pos("860x400+80+600") == (80, 600)
+    assert U.parse_geometry_pos("860x400") is None
+
+
+def test_mac_screen_frames_become_top_left_areas():
+    from equatype_desktop import screens as SC
+    # main 1440x900 with a 25 px menu bar and a 70 px Dock; a second screen above it
+    frames = [((0, 70, 1440, 805), (0, 0, 1440, 900)),
+              ((0, 900, 1920, 1055), (0, 900, 1920, 1080))]
+    assert SC.mac_areas_from_frames(frames) == [(0, 25, 1440, 830), (0, -1055, 1920, 0)]
+
+
+def test_drag_can_reach_a_monitor_left_of_the_main_one():
+    from equatype_desktop import grid as G
+    x, y = G.drag_position((100, 200), (500, 500), (-1000, 500), screen=(-1920, 0, 1920, 1080))
+    assert x == -1400
+    x, _ = G.drag_position((100, 200), (500, 500), (-1000, 500), screen=(1920, 1080))
+    assert x == 60 - 400                         # old two-number form: primary screen only

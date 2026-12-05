@@ -167,6 +167,9 @@ def drag_position(win_xy, press_xy, now_xy, screen=None, margin=60):
     x = win_xy[0] + now_xy[0] - press_xy[0]
     y = win_xy[1] + now_xy[1] - press_xy[1]
     if screen:
-        x = max(margin - 400, min(x, screen[0] - margin))
-        y = max(0, min(y, screen[1] - margin))
+        # screen = (width, height) of the primary screen, or (left, top, right, bottom) of all
+        # monitors together (a monitor left of or above the main one has negative coordinates)
+        l, t, r, b = (0, 0) + tuple(screen) if len(screen) == 2 else tuple(screen)
+        x = max(l + margin - 400, min(x, r - margin))
+        y = max(t, min(y, b - margin))
     return x, y
