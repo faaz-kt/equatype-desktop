@@ -4,6 +4,8 @@ import os
 import sys
 from dataclasses import dataclass, asdict, fields
 
+from . import layer as LY
+
 HEIGHTS = ("small", "medium", "large")
 THEMES = ("light", "dark", "amoled")
 MODES = ("auto", "word", "plain", "latex")
@@ -35,6 +37,9 @@ class Settings:
     mine: str = ""               # ★ My formulas, as formulas.store() writes them
     recent: str = ""             # Recent formulas, the same way
     units_strip: bool = True     # suggest units after a number
+    layer_toggle: str = "ctrl+shift+y"   # hotkey of the maths layer (see layer.parse_chord)
+    layer_hold: str = ""                 # optional hold-to-use key: "", "ctrl_r", "caps_lock", "menu"
+    layer_tab_next: bool = True          # Tab = next while a box is open (layer on)
     x: object = None
     y: object = None
     width: object = None         # window width the user dragged it to
@@ -57,6 +62,13 @@ class Settings:
             if not isinstance(v, str) or len(v) > 20000:
                 setattr(self, n, "")
         self.units_strip = bool(self.units_strip)
+        if LY.parse_chord(self.layer_toggle) is None:
+            self.layer_toggle = d.layer_toggle
+        else:
+            self.layer_toggle = LY.chord_text(*LY.parse_chord(self.layer_toggle))
+        if self.layer_hold not in LY.HOLD_CHOICES:
+            self.layer_hold = ""
+        self.layer_tab_next = bool(self.layer_tab_next)
         if not isinstance(self.width, int) or isinstance(self.width, bool) or not 400 <= self.width <= 6000:
             self.width = None
         for n in ("x", "y"):

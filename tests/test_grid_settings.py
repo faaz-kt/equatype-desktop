@@ -28,7 +28,7 @@ def test_heights_and_themes_complete():
 
 def test_settings_roundtrip_and_bad_files(tmp_path):
     p = str(tmp_path / "sub" / "settings.json")
-    s = S.Settings(height="large", theme="amoled", mode="plain", page=3, x=10, y=20)
+    s = S.Settings(height="large", theme="amoled", mode="plain", layer_hold="ctrl_r", page=3, x=10, y=20)
     assert S.save(s, p)
     assert S.load(p) == s
     open(p, "w").write("{not json")
@@ -91,9 +91,16 @@ def test_auto_mode_follows_front_app_and_ignores_ourselves():
     c.set_front("python.exe"); assert c.mode == "word"
 
 
-def test_fixed_mode_wins_over_front():
+def test_fixed_mode_wins_over_the_front_app():
     doc = FakeDoc(); c = Controller(doc, S.Settings(mode="plain"))
     c.set_front("winword.exe"); assert c.mode == "plain"
+
+
+def test_layer_settings_are_checked():
+    s = S.Settings(layer_toggle="alt+m", layer_hold="x", layer_tab_next=0).validate()
+    assert (s.layer_toggle, s.layer_hold, s.layer_tab_next) == ("ctrl+shift+y", "", False)
+    s = S.Settings(layer_toggle="Shift+Ctrl+F9", layer_hold="caps_lock").validate()
+    assert (s.layer_toggle, s.layer_hold) == ("ctrl+shift+f9", "caps_lock")
 
 
 def test_new_equation_only_in_word():

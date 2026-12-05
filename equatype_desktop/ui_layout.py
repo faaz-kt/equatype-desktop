@@ -72,19 +72,35 @@ def hit_test(rects, x, y):
     return None
 
 
-def bubble_rect(key_rect, text_px, canvas_w, key_h, gap, pad):
-    """The key-pop bubble above a pressed key: at least as wide as the key, wide enough for the
-    label, kept inside the canvas, and never above the top edge."""
-    kx1, ky1, kx2, _ = key_rect
+def bubble_rect(key_rect, text_px, canvas_w, key_h, gap, pad, min_top=0, canvas_h=None):
+    """The key-pop bubble for a pressed key: at least as wide as the key, wide enough for the
+    label, kept inside the canvas. It sits above the key when there is room below `min_top`
+    (the bottom of the tab row / units strip, which it must never cover); otherwise it goes
+    beside the key (right, else left), and if neither side has room, below the key."""
+    kx1, ky1, kx2, ky2 = key_rect
     w = max(kx2 - kx1 + 2 * pad, text_px + 2 * pad)
     h = int(key_h * 1.15)
+    m = max(2, gap // 2)
+    lo, hi = 2, canvas_w - 2 - w
+    # 1. above
+    y2 = ky1 - m
+    if y2 - h >= min_top:
+        cx = (kx1 + kx2) // 2
+        x1 = max(lo, min(cx - w // 2, hi))
+        return (x1, y2 - h, x1 + w, y2)
+    # 2. beside, vertically aligned with the key's top but never above min_top
+    y1 = max(min_top, ky1 - (h - (ky2 - ky1)) // 2)
+    if canvas_h is not None:
+        y1 = max(min_top, min(y1, canvas_h - 2 - h))
+    if kx2 + m + w <= canvas_w - 2:
+        return (kx2 + m, y1, kx2 + m + w, y1 + h)
+    if kx1 - m - w >= 2:
+        return (kx1 - m - w, y1, kx1 - m, y1 + h)
+    # 3. below
     cx = (kx1 + kx2) // 2
-    x1 = max(2, min(cx - w // 2, canvas_w - 2 - w))
-    y2 = ky1 - max(2, gap // 2)
-    y1 = y2 - h
-    if y1 < 0:
-        y1, y2 = 0, h
-    return (x1, y1, x1 + w, y2)
+    x1 = max(lo, min(cx - w // 2, hi))
+    y1 = max(min_top, ky2 + m)
+    return (x1, y1, x1 + w, y1 + h)
 
 
 def _rgb(c):

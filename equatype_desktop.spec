@@ -8,7 +8,7 @@ hidden = [
     "pynput.keyboard._xorg", "pynput.mouse._xorg",
 ]
 
-a = Analysis(["run_equatype.py"], pathex=["."], datas=[], hiddenimports=hidden,
+a = Analysis(["run_equatype.py"], pathex=["."], datas=[("equatype_desktop/layer_map.json", "equatype_desktop")], hiddenimports=hidden,
              excludes=["pytest", "unittest"], noarchive=False)
 pyz = PYZ(a.pure)
 

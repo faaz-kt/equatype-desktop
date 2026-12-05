@@ -1,0 +1,303 @@
+{
+ "version": 1,
+ "comment": "One physical key = one sign. Key = the character the key types (Shift already applied). out must be a real key output of layout.py (or listed in extras). '<next>' = the next key.",
+ "keys": {
+  "q": {
+   "out": "←",
+   "name": "left arrow"
+  },
+  "Q": {
+   "out": "ℚ",
+   "name": "rationals"
+  },
+  "w": {
+   "out": "ω",
+   "name": "omega"
+  },
+  "W": {
+   "out": "Ω",
+   "name": "Omega"
+  },
+  "e": {
+   "out": "ε",
+   "name": "epsilon"
+  },
+  "E": {
+   "out": "∃",
+   "name": "there exists"
+  },
+  "r": {
+   "out": "ρ",
+   "name": "rho"
+  },
+  "R": {
+   "out": "ℝ",
+   "name": "reals"
+  },
+  "t": {
+   "out": "θ",
+   "name": "theta"
+  },
+  "T": {
+   "out": "τ",
+   "name": "tau"
+  },
+  "y": {
+   "out": "ψ",
+   "name": "psi"
+  },
+  "Y": {
+   "out": "Ψ",
+   "name": "Psi"
+  },
+  "u": {
+   "out": "∪",
+   "name": "union"
+  },
+  "U": {
+   "out": "∩",
+   "name": "intersection"
+  },
+  "i": {
+   "out": "∫_(⁁)^()",
+   "name": "integral"
+  },
+  "I": {
+   "out": "∞",
+   "name": "infinity"
+  },
+  "o": {
+   "out": "∂",
+   "name": "partial"
+  },
+  "O": {
+   "out": "∮_(⁁)",
+   "name": "contour integral"
+  },
+  "p": {
+   "out": "π",
+   "name": "pi"
+  },
+  "P": {
+   "out": "∏_(⁁)^()",
+   "name": "product"
+  },
+  "a": {
+   "out": "α",
+   "name": "alpha"
+  },
+  "A": {
+   "out": "∀",
+   "name": "for all"
+  },
+  "s": {
+   "out": "σ",
+   "name": "sigma"
+  },
+  "S": {
+   "out": "∑_(⁁)^()",
+   "name": "sum"
+  },
+  "d": {
+   "out": "δ",
+   "name": "delta"
+  },
+  "D": {
+   "out": "Δ",
+   "name": "Delta"
+  },
+  "f": {
+   "out": "φ",
+   "name": "phi"
+  },
+  "F": {
+   "out": "Φ",
+   "name": "Phi"
+  },
+  "g": {
+   "out": "γ",
+   "name": "gamma"
+  },
+  "G": {
+   "out": "Γ",
+   "name": "Gamma"
+  },
+  "h": {
+   "out": "ℏ",
+   "name": "h-bar"
+  },
+  "H": {
+   "out": "η",
+   "name": "eta"
+  },
+  "j": {
+   "out": "→",
+   "name": "right arrow"
+  },
+  "J": {
+   "out": "⇒",
+   "name": "implies"
+  },
+  "k": {
+   "out": "κ",
+   "name": "kappa"
+  },
+  "K": {
+   "out": "↔",
+   "name": "if and only if (arrow)"
+  },
+  "l": {
+   "out": "λ",
+   "name": "lambda"
+  },
+  "L": {
+   "out": "lim_(⁁→)",
+   "name": "limit"
+  },
+  "z": {
+   "out": "ζ",
+   "name": "zeta"
+  },
+  "Z": {
+   "out": "ℤ",
+   "name": "integers"
+  },
+  "x": {
+   "out": "ξ",
+   "name": "xi"
+  },
+  "X": {
+   "out": "Ξ",
+   "name": "Xi"
+  },
+  "c": {
+   "out": "χ",
+   "name": "chi"
+  },
+  "C": {
+   "out": "ℂ",
+   "name": "complex numbers"
+  },
+  "v": {
+   "out": "∇",
+   "name": "nabla"
+  },
+  "V": {
+   "out": "∨",
+   "name": "or"
+  },
+  "b": {
+   "out": "β",
+   "name": "beta"
+  },
+  "B": {
+   "out": "¬",
+   "name": "not"
+  },
+  "n": {
+   "out": "ν",
+   "name": "nu"
+  },
+  "N": {
+   "out": "ℕ",
+   "name": "naturals"
+  },
+  "m": {
+   "out": "μ",
+   "name": "mu"
+  },
+  "M": {
+   "out": "±",
+   "name": "plus-minus"
+  },
+  "`": {
+   "out": "°",
+   "name": "degree"
+  },
+  "~": {
+   "out": "≈",
+   "name": "approximately"
+  },
+  "@": {
+   "out": "∈",
+   "name": "element of"
+  },
+  "#": {
+   "out": "≠",
+   "name": "not equal"
+  },
+  "$": {
+   "out": "√(⁁)",
+   "name": "square root"
+  },
+  "%": {
+   "out": "∝",
+   "name": "proportional to"
+  },
+  "^": {
+   "out": "^(⁁)",
+   "name": "power"
+  },
+  "&": {
+   "out": "∧",
+   "name": "and"
+  },
+  "*": {
+   "out": "×",
+   "name": "times"
+  },
+  "_": {
+   "out": "_(⁁)",
+   "name": "subscript"
+  },
+  "\\": {
+   "out": "(⁁)/()",
+   "name": "fraction"
+  },
+  "|": {
+   "out": "|⁁|",
+   "name": "absolute value"
+  },
+  ";": {
+   "out": "⊂",
+   "name": "subset"
+  },
+  ":": {
+   "out": "∴",
+   "name": "therefore"
+  },
+  "'": {
+   "out": "′",
+   "name": "prime"
+  },
+  "\"": {
+   "out": "″",
+   "name": "double prime"
+  },
+  "<": {
+   "out": "≤",
+   "name": "less or equal"
+  },
+  ">": {
+   "out": "≥",
+   "name": "greater or equal"
+  },
+  "?": {
+   "out": "÷",
+   "name": "divide"
+  },
+  "[": {
+   "out": "[■(⁁&@&)]",
+   "name": "2x2 matrix"
+  },
+  "{": {
+   "out": "{■(⁁&@&)┤",
+   "name": "cases"
+  },
+  "]": {
+   "out": "<next>",
+   "name": "next: jump to the next box"
+  }
+ },
+ "extras": []
+}

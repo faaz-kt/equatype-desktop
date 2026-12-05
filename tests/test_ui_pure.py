@@ -47,8 +47,36 @@ def test_bubble_stays_inside_the_canvas_and_above_the_key():
         b = U.bubble_rect(key, 40, 840, 50, 5, 8)
         assert 2 <= b[0] and b[2] <= 840 - 2 + 0 and b[3] <= key[1] and b[1] >= 0
         assert b[2] - b[0] >= 60
-    top = U.bubble_rect((100, 5, 160, 55), 20, 840, 50, 5, 8)    # no room above: pushed down, in view
-    assert top[1] == 0
+    top = U.bubble_rect((100, 5, 160, 55), 20, 840, 50, 5, 8)    # no room above: beside, in view
+    assert top[1] >= 0 and (top[0] >= 160 or top[2] <= 100)
+
+
+def _overlap(a, b):
+    return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
+
+
+def test_bubble_never_covers_the_tab_row_for_top_row_keys():
+    tabs = (8, 50, 832, 82)          # tab row; keys start at 87
+    keys_top = 87
+    for kx in (8, 200, 400, 600, 772):
+        key = (kx, keys_top, kx + 60, keys_top + 54)
+        for text_px in (10, 40, 120):
+            b = U.bubble_rect(key, text_px, 840, 54, 5, 8, min_top=keys_top, canvas_h=500)
+            assert not _overlap(b, tabs), (kx, text_px, b)
+            assert b[1] >= keys_top and 2 <= b[0] and b[2] <= 838 and b[3] <= 498
+            assert not _overlap(b, key)
+
+
+def test_bubble_goes_left_at_the_right_edge_and_below_when_no_side_room():
+    b = U.bubble_rect((770, 87, 830, 141), 20, 840, 54, 5, 8, min_top=87)
+    assert b[2] <= 770
+    wide = U.bubble_rect((8, 87, 832, 141), 20, 840, 54, 5, 8, min_top=87)   # full-width key
+    assert wide[1] >= 141
+
+
+def test_bubble_lower_rows_still_go_above():
+    b = U.bubble_rect((100, 200, 160, 254), 20, 840, 54, 5, 8, min_top=87)
+    assert b[3] <= 200 and b[1] >= 87
 
 
 def test_metrics_scale_and_content_height_grows_with_rows_and_units():

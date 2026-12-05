@@ -73,6 +73,13 @@ for theme in ("light", "dark"):
     w = press_hold(app, "7")
     shot("%s_pressed_bubble" % theme)
     release(w)
+    # a top-row key: the bubble must sit beside it, never over the page tabs
+    top = min((wd for _, wd in app.cells if getattr(wd, "bubble", False)),
+              key=lambda wd: (wd.rect[1], wd.rect[0]))
+    top.event_generate("<ButtonPress-1>")
+    root.update()
+    shot("%s_top_row_bubble" % theme)
+    release(top)
     app.cv.event_generate("<Motion>", x=key(app, "8").cx, y=key(app, "8").cy)
     root.update()
     shot("%s_hover" % theme)

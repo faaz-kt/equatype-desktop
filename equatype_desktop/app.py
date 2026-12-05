@@ -22,6 +22,7 @@ from . import grid as G
 from . import settings as S
 from . import ui_layout as U
 from .controller import Controller, NullSender
+from .layer_hook import LayerHook
 from .output import Observer, Sender, foreground_app
 from .sendq import AsyncSender
 
@@ -87,7 +88,8 @@ class Btn:
         self.bubble, self.shadow, self.outline, self.wrap = bubble, shadow, outline, wrap
         self.hover = self.pressed = False
         self.dy = 0
-        self.poly = self.sh = self.txt = None
+        self.badge = ""                     # small corner label: the physical key (maths layer legend)
+        self.poly = self.sh = self.txt = self.bt = None
 
     # --- drawing ---------------------------------------------------------------------
     def draw(self):
@@ -103,6 +105,9 @@ class Btn:
         self.txt = cv.create_text((x1 + x2) // 2, (y1 + y2) // 2, text=self.text, fill=self.fg,
                                   font=a.font_for(self.font), justify="center",
                                   width=(x2 - x1 - 10) if self.wrap else 0)
+        if self.badge:
+            self.bt = cv.create_text(x2 - 4, y1 + 3, text=self.badge, anchor="ne", fill=c["accent"],
+                                     font=a.font_for("small"))
 
     def fill(self):
         return U.key_fill(self.base, self.app.colors()["text"], hover=self.hover and not self.pressed,
@@ -118,6 +123,8 @@ class Btn:
         if want != self.dy:                       # a pressed key sinks into its shadow
             cv.move(self.poly, 0, want - self.dy)
             cv.move(self.txt, 0, want - self.dy)
+            if self.bt is not None:
+                cv.move(self.bt, 0, want - self.dy)
             self.dy = want
 
     def set(self, text=None, base=None, fg=None, outline="keep"):
@@ -224,6 +231,7 @@ class KeyboardApp:
         self.note = (self.note + "  " if self.note else "") + focus_note
         self.refresh_status()
         self.observer = None
+        self._layer_dirty = False
         self._latest_front = None
         if start_observer and not isinstance(sender, NullSender):
             self.start_observer()
@@ -294,7 +302,7 @@ class KeyboardApp:
 
         # --- top bar: drag handle on the left, option chips on the right
         chips = [("mode", self.cycle_mode), ("size", self.cycle_height), ("theme", self.cycle_theme),
-                 ("units", self.toggle_units), ("reset", self.reset)]
+                 ("units", self.toggle_units), ("layer", self.toggle_layer), ("reset", self.reset)]
         labels = self._option_labels()
         ui = self.fonts["ui"]
         widths = [ui.measure(labels[n]) + 2 * m.pad for n, _ in chips]
@@ -348,6 +356,7 @@ class KeyboardApp:
             y += m.chip_h + m.gap
 
         # --- keys
+        self.keys_top = y
         rows = self.ctl.rows()
         for row in rows:
             rects = U.row_rects(m.pad, inner, y, [cell.weight for cell in row], m.key_h, m.gap)
@@ -381,6 +390,7 @@ class KeyboardApp:
         bubble = cell.action in (G.TEXT, G.UNIT) and 0 < len(text) <= BUBBLE_MAX_CHARS
         b = Btn(self, r, text, base, fg, font="small" if small else "key", role="key", cell=cell,
                 on_press=on_press, on_release=on_release, bubble=bubble, wrap=small)
+        b.badge = self.ctl.legend_for(cell)             # the physical key, while the maths layer is on
         if cell.action == G.NEXT:
             self.next_btn = b
             b.outline = self.next_colors(self.ctl.next_state())[2]
@@ -393,6 +403,7 @@ class KeyboardApp:
                 "size": "Size " + s.height[0].upper(),
                 "theme": s.theme.capitalize(),
                 "units": "Units ✓" if s.units_strip else "Units",
+                "layer": "Σ Layer ON" if self.ctl.layer_active() else "Σ Layer",
                 "reset": "↺ Reset"}
 
     def cell_text(self, cell):
@@ -558,7 +569,9 @@ class KeyboardApp:
         cv, m, c = self.cv, self.m, self.colors()
         cv.delete("bubble")
         text_px = self.fonts["pop"].measure(b.text)
-        x1, y1, x2, y2 = U.bubble_rect(b.rect, text_px, self.cur_w, m.key_h, m.gap, m.pad)
+        x1, y1, x2, y2 = U.bubble_rect(b.rect, text_px, self.cur_w, m.key_h, m.gap, m.pad,
+                                        min_top=getattr(self, "keys_top", 0),
+                                        canvas_h=self.cv.winfo_height() or None)
         cv.create_polygon(U.round_points(x1, y1 + m.shadow * 2, x2, y2 + m.shadow * 2, m.radius + 2),
                           smooth=True, fill=c["shadow"], outline="", tags="bubble")
         cv.create_polygon(U.round_points(x1, y1, x2, y2, m.radius + 2), smooth=True, fill=c["pop"],
@@ -628,6 +641,9 @@ class KeyboardApp:
         if self._stop:
             return
         try:
+            if self._layer_dirty:
+                self._layer_dirty = False
+                self._layer_changed()
             self.update_units()
             self.refresh_next()
         except tk.TclError:
@@ -682,6 +698,18 @@ class KeyboardApp:
         self.settings.theme = S.cycle(self.settings.theme, S.THEMES)
         self.build_all()
 
+    def toggle_layer(self):
+        """The Σ Layer chip: same as the layer hotkey."""
+        if self.ctl.layer is not None:
+            self.ctl.layer.toggle()
+            self._layer_changed()
+
+    def _layer_changed(self):
+        """The layer went on or off: show or hide the key legend on the keys."""
+        self.note = ("maths layer ON: %s turns it off. Blue letters show which key types what."
+                     % self.ctl.layer.toggle_text()) if self.ctl.layer_active() else ""
+        self.build_all()
+
     # --- hold to repeat, and a long press on a ★ formula --------------------------------
     def _start_repeat(self, cell):
         self._stop_repeat()
@@ -730,11 +758,24 @@ class KeyboardApp:
             return
         try:
             self.observer = Observer(self.ctl.watcher_view, self.sender, own_window=self.own_window)
+            self._attach_layer(self.observer)
             self.observer.start()
         except Exception as e:
             self.observer = None
             self.note = "not watching the physical keyboard (%s)" % e
             self.refresh_status()
+
+    def _attach_layer(self, observer):
+        """Hook the maths layer to the key watcher. The hook thread only sets a flag; the window
+        redraws from its own timer (Tk is not thread safe)."""
+        layer = self.ctl.make_layer(suppressing=LayerHook(None).suppressing,
+                                    on_change=lambda: setattr(self, "_layer_dirty", True))
+        if layer is None:
+            self.note = self.ctl.message or self.note
+            return
+        hook = LayerHook(layer, is_ours=observer._ours)
+        layer.submit = observer.call_later
+        observer.layer_hook = hook
 
     def stop_observer(self):
         if self.observer is not None:

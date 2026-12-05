@@ -7,6 +7,8 @@ from . import engine as EN
 from . import formulas as FM
 from . import grid as G
 from . import latex as LX
+from . import layer as LY
+from . import layermap as LM
 from . import layout as L
 from . import units as U
 from .output import is_word_app
@@ -58,7 +60,36 @@ class Controller:
         self.message = ""            # a line for the status bar ("Saved to ★ …")
         self.dirty = False           # settings changed in a way worth saving now
         self.units_dismissed = False
+        self.layer = None            # the single-key maths layer (layer.LayerCore), see make_layer
+        self.layer_legend = {}       # sign -> the physical key that types it
         self.refresh_mode()
+
+    # --- the maths layer ------------------------------------------------------------
+    def make_layer(self, suppressing, submit=None, on_change=None):
+        """Build the layer from layer_map.json and the user's settings. None if the map is broken
+        (the keyboard then works as before, with a message)."""
+        try:
+            keymap = LM.load()
+        except LM.MapError as e:
+            self.message = "Maths layer off: %s" % e
+            return None
+        s = self.settings
+        self.layer_legend = LM.legend(keymap)
+        self.layer = LY.LayerCore(keymap, self.watcher_view, send=self.typer.send, toggle=s.layer_toggle,
+                                  hold=s.layer_hold, suppressing=suppressing, tab_next=s.layer_tab_next,
+                                  next_open=lambda: self.next_state() != EN.NEXT_IDLE, submit=submit,
+                                  on_change=on_change)
+        return self.layer
+
+    def layer_active(self):
+        return bool(self.layer and self.layer.active)
+
+    def legend_for(self, cell):
+        """The physical key that types this on-screen key's sign while the layer is on, or ""."""
+        k = cell.key
+        if not self.layer_active() or cell.action != G.TEXT or k is None:
+            return ""
+        return self.layer_legend.get(k.out) or self.layer_legend.get(k.alt_out) or ""
 
     # --- mode -------------------------------------------------------------------
     def resolve_mode(self):

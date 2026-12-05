@@ -59,6 +59,16 @@ tap keys on the keyboard window. It should **not** take over the cursor from Wor
 If something goes odd (you clicked somewhere with the mouse, for example), press the reset
 button in the window. Clicking in your document with the mouse also resets it by itself.
 
+### Typing maths with your own keyboard (the Σ layer)
+
+Press **Ctrl + Shift + Y** (or click **Σ Layer** in the window) to turn the maths layer on.
+While it is on, each letter key types one maths sign: **a** → α, **p** → π, **i** → ∫,
+**s** → σ. Hold **Shift** for the second sign on the key (**Shift + s** → ∑), and press **]** to
+jump to the next box. Digits, + − = ( ) and every Ctrl or Cmd shortcut work as usual. The
+on-screen keys show the matching physical key in a small blue corner label, and
+[CHEATSHEET.md](CHEATSHEET.md) has the full list. Press **Ctrl + Shift + Y** again to type
+normal letters.
+
 ### Mac: permissions (needed once)
 
 macOS blocks programs from pressing keys or watching the keyboard until you allow it. Open

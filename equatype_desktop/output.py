@@ -119,22 +119,27 @@ class Sender:
 
 # ---------------------------------------------------------------- watching
 
-def classify(key, ctrl_down=False, shift_down=False):
+def classify(key, ctrl_down=False, shift_down=False, alt_down=False):
     """What a physical key did to the text, as a tuple, or None to ignore it.
     `key` is a pynput key object, or anything with .char / .name (for tests).
-    ("text", ch) ("backspace",) ("left",) ("right",) ("delete",) ("enter",) ("reset",)"""
+    ("text", ch) ("backspace",) ("left",) ("right",) ("delete",) ("enter",) ("reset",)
+
+    Anything whose effect on the text is not certain resets the picture: Ctrl/Cmd shortcuts
+    (paste, cut, undo, redo, select all), Alt/Option combinations (menus, and on a Mac
+    Option letters type unknown signs), Shift+arrows/Home/End (selection, which the next
+    typed key then replaces), Shift+Delete (cut), Tab, Insert, Escape and function keys."""
     name = getattr(key, "name", None)
     ch = getattr(key, "char", None)
     if ch is not None and name is None:
-        if ctrl_down:
-            return ("reset",)                           # Ctrl/Cmd shortcuts: paste, undo …
+        if ctrl_down or alt_down:
+            return ("reset",)                           # Ctrl/Cmd/Alt shortcuts: paste, undo …
         return ("text", ch) if ch.isprintable() else None
     if name in ("shift", "shift_l", "shift_r", "caps_lock", "ctrl", "ctrl_l", "ctrl_r", "alt",
                 "alt_l", "alt_r", "alt_gr", "cmd", "cmd_l", "cmd_r", "num_lock", "scroll_lock"):
         return None
     if name == "space":
         return ("text", " ")
-    if ctrl_down or (shift_down and name in ("left", "right")):
+    if ctrl_down or alt_down or (shift_down and name in ("left", "right", "delete")):
         return ("reset",)                               # Ctrl+arrows jump words; Shift+arrows select
     return {"backspace": ("backspace",), "left": ("left",), "right": ("right",),
             "delete": ("delete",), "enter": ("enter",)}.get(name, ("reset",))
@@ -144,13 +149,16 @@ class Observer:
     """Keeps the Typer's picture of the equation in step with the physical keyboard and mouse."""
 
     MODS = ("ctrl", "ctrl_l", "ctrl_r", "cmd", "cmd_l", "cmd_r")
+    ALTS = ("alt", "alt_l", "alt_r")      # not alt_gr: AltGr types ordinary characters
 
-    def __init__(self, typer, sender=None, own_window=None, clock=time.monotonic):
+    def __init__(self, typer, sender=None, own_window=None, clock=time.monotonic, layer_hook=None):
         self.typer, self.sender = typer, sender
+        self.layer_hook = layer_hook                    # layer_hook.LayerHook of the maths layer, or None
         self.own_window = own_window or (lambda x, y: False)
         self.clock = clock
         self._mods = set()
         self._shift = set()
+        self._alt = set()
         self._listeners = []
         self._q = None
         self._worker = None
@@ -196,7 +204,10 @@ class Observer:
     def start(self):
         from pynput import keyboard, mouse
         self.start_worker()
-        kl = keyboard.Listener(on_press=self.on_press, on_release=self.on_release)
+        extra = self.layer_hook.listener_kwargs() if self.layer_hook else {}
+        kl = keyboard.Listener(on_press=self.on_press, on_release=self.on_release, **extra)
+        if self.layer_hook:
+            self.layer_hook.attach(kl)
         ml = mouse.Listener(on_click=self.on_click)
         for l in (kl, ml):
             l.daemon = True
@@ -214,7 +225,13 @@ class Observer:
     def _ours(self):
         return self.sender is not None and self.clock() < self.sender.busy_until
 
+    def call_later(self, fn):
+        """Run fn on the worker thread, in order with the other actions (the layer's fallback)."""
+        self._submit(("call", fn))
+
     def on_press(self, key):
+        if self.layer_hook is not None and not self._ours() and self.layer_hook.observed_press(key):
+            return                                      # the layer typed a sign for this key
         name = getattr(key, "name", None)
         if name in self.MODS:
             self._mods.add(name)
@@ -222,19 +239,32 @@ class Observer:
         if name in ("shift", "shift_l", "shift_r"):
             self._shift.add(name)
             return
+        if name in self.ALTS:
+            self._alt.add(name)
+            if not self._ours():
+                self._submit(("reset",))                # a bare Alt opens the menu bar on Windows
+            return
         if self._ours():
             return
-        act = classify(key, ctrl_down=bool(self._mods), shift_down=bool(self._shift))
+        act = classify(key, ctrl_down=bool(self._mods), shift_down=bool(self._shift),
+                       alt_down=bool(self._alt))
         if act is not None:
             self._submit(act)
 
     def on_release(self, key):
-        self._mods.discard(getattr(key, "name", None))
-        self._shift.discard(getattr(key, "name", None))
+        if self.layer_hook is not None:
+            self.layer_hook.observed_release(key)
+        n = getattr(key, "name", None)
+        self._mods.discard(n)
+        self._shift.discard(n)
+        self._alt.discard(n)
 
     def on_click(self, x, y, button, pressed):
-        if pressed and not self.own_window(x, y):
-            self._submit(("reset",))                    # the cursor moved somewhere unknown
+        # Any button, pressed or released, outside our window: a click moves the cursor, a drag
+        # selects (released elsewhere), a right-click menu can paste or cut. The release resets
+        # too, so a menu item chosen with the mouse is never missed.
+        if not self.own_window(x, y):
+            self._submit(("reset",))
 
     def apply(self, act):
         if act is None:
@@ -257,5 +287,7 @@ class Observer:
             t.eq.after = t.eq.after[1:]
         elif kind == "enter":
             t.saw_enter()
+        elif kind == "call":
+            act[1]()
         else:
             t.reset()
