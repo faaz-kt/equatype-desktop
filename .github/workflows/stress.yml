@@ -1,0 +1,52 @@
+name: Desktop typing stress (Windows)
+
+# Flake hunting: the injection test's plain-mode rows many times over on Windows, with and
+# without a loaded CPU, printing a key-by-key timeline of every failed run.
+
+on:
+  push:
+    branches: ['race2-stress']
+  workflow_dispatch:
+    inputs:
+      repeat:
+        description: 'Repeats per scenario per job'
+        default: '60'
+      only:
+        description: 'Comma-separated parts of scenario names'
+        default: 'plain physical digit raised,plain integral,plain x squared,word integral'
+
+jobs:
+  stress:
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+        load: [0, 3]
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      PYTHONUTF8: '1'
+      PYTHONIOENCODING: utf-8
+      INJECT_REPEAT: ${{ github.event.inputs.repeat || '60' }}
+      INJECT_ONLY: ${{ github.event.inputs.only || 'plain physical digit raised,plain integral,plain x squared,word integral' }}
+      INJECT_LOAD: ${{ matrix.load }}
+      INJECT_TRACE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install pynput
+      - name: Stress
+        run: |
+          mkdir -p out
+          python -u tests/inject/runner.py out
+      - name: Table in the job summary
+        if: always()
+        run: |
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          cat out/table.txt >> "$GITHUB_STEP_SUMMARY" || true
+          echo '```' >> "$GITHUB_STEP_SUMMARY"

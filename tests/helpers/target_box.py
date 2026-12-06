@@ -18,6 +18,7 @@ def main():
     ap.add_argument("--ready", required=True)
     ap.add_argument("--stop", required=True)
     ap.add_argument("--timeout", type=float, default=60)
+    ap.add_argument("--log", default=None, help="write every key event the box gets (diagnostics)")
     a = ap.parse_args()
 
     root = tk.Tk()
@@ -51,10 +52,21 @@ def main():
             pass
     root.update()
     deadline = time.time() + a.timeout
+    events = []
+
+    if a.log:
+        def seen(e, kind):
+            events.append("%.4f %s keysym=%s char=%r text=%r" % (
+                time.time(), kind, e.keysym, e.char, box.get("1.0", "end-1c")))
+        box.bind("<KeyPress>", lambda e: seen(e, "down"), add="+")
+        box.bind("<KeyRelease>", lambda e: seen(e, "up"), add="+")
 
     def dump():
         with open(a.out, "w", encoding="utf-8") as f:
             f.write(box.get("1.0", "end-1c"))
+        if a.log:
+            with open(a.log, "w", encoding="utf-8") as f:
+                f.write("\n".join(events) + "\n")
 
     def poll():
         if os.path.exists(a.stop) or time.time() > deadline:
