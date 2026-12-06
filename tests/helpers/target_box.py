@@ -53,6 +53,10 @@ def main():
     root.update()
     deadline = time.time() + a.timeout
     events = []
+    last_key = [time.time()]
+    stop_seen = [None]
+    box.bind("<Key>", lambda e: last_key.__setitem__(0, time.time()), add="+")
+    box.bind("<KeyRelease>", lambda e: last_key.__setitem__(0, time.time()), add="+")
 
     if a.log:
         def seen(e, kind):
@@ -69,10 +73,17 @@ def main():
                 f.write("\n".join(events) + "\n")
 
     def poll():
-        if os.path.exists(a.stop) or time.time() > deadline:
-            dump()
-            root.destroy()
-            return
+        # On a busy machine keys can still be queued for this window when the stop file
+        # appears: keep taking them until the box has been quiet for a moment (at most 3 s).
+        now = time.time()
+        if stop_seen[0] is None and (os.path.exists(a.stop) or now > deadline):
+            stop_seen[0] = now
+        if stop_seen[0] is not None:
+            quiet = now - max(last_key[0], stop_seen[0]) > 0.3
+            if quiet or now - stop_seen[0] > 3:
+                dump()
+                root.destroy()
+                return
         root.after(50, poll)
 
     focused = root.focus_get() is box
