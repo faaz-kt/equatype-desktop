@@ -266,6 +266,7 @@ What the tests cover:
 | `test_layer.py` | the Σ layer: the key map, the hotkey, what is hidden and typed on Windows, Mac and Linux, Shift held for a second sign |
 | `test_startup_safety.py` | starting without pynput fails soft; the saved window width is kept inside the minimum and the monitor (with a stand-in tkinter, so it runs without tkinter) |
 | `test_desync.py` | every key or click whose effect on the text is uncertain resets the keyboard's picture of the equation |
+| `test_fixes.py` | in plain mode a raised digit (x then 2 → x²) is fixed only once the key is released, so the fix can't overtake the key |
 
 Bigger runs:
 

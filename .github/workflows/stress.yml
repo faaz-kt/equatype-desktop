@@ -21,7 +21,7 @@ jobs:
       fail-fast: false
       matrix:
         shard: [1, 2, 3, 4]
-        load: [0, 3]
+        load: [0, 3, 6]
     runs-on: windows-latest
     timeout-minutes: 45
     defaults:

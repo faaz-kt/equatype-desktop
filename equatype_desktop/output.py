@@ -269,6 +269,15 @@ def classify(key, ctrl_down=False, shift_down=False, alt_down=False):
             "delete": ("delete",), "enter": ("enter",)}.get(name, ("reset",))
 
 
+def _key_id(key):
+    """The same physical key on press and release (the character can differ: Shift let go first)."""
+    vk = getattr(key, "vk", None)
+    if vk is not None:
+        return ("vk", vk)
+    name = getattr(key, "name", None)
+    return ("name", name) if name is not None else ("char", getattr(key, "char", None))
+
+
 class Observer:
     """Keeps the Typer's picture of the equation in step with the physical keyboard and mouse."""
 
@@ -288,6 +297,8 @@ class Observer:
         self._worker = None
         self.last_error = None
         self.still_down = None              # Windows: name -> is that modifier really down?
+        self._held = set()                  # typing keys down now (their fixes wait for release)
+        self._last_text = 0.0
         self._event_ours = None             # per event: True/False from the OS hook, None = unknown
 
     # The OS calls on_press from its own hook thread. Typing from inside that callback hangs
@@ -297,10 +308,16 @@ class Observer:
         if self._worker is not None:
             return
         q = self._q = queue.Queue()
+        if hasattr(self.typer, "set_defer_fixes"):
+            self.typer.set_defer_fixes(True)           # we see releases: fixes wait for them
 
         def loop():
             while True:
-                act = q.get()
+                try:
+                    act = q.get(timeout=0.25)
+                except queue.Empty:
+                    self._idle()
+                    continue
                 try:
                     if act is None:
                         return
@@ -312,6 +329,20 @@ class Observer:
 
         self._worker = threading.Thread(target=loop, daemon=True)
         self._worker.start()
+
+    STALE = 0.8
+
+    def _idle(self):
+        """A release we never saw (focus changed mid-key, a dropped event) must not hold a fix
+        forever: after a quiet moment send it anyway."""
+        try:
+            t = self.typer
+            if self.clock() - self._last_text > self.STALE and getattr(t, "has_fixes", lambda: False)():
+                self._held.clear()
+                with t.lock:
+                    t.flush_fixes()
+        except Exception as e:
+            self.last_error = e
 
     def _submit(self, act):
         if self._q is not None:
@@ -432,6 +463,9 @@ class Observer:
         act = classify(key, ctrl_down=bool(self._mods), shift_down=bool(self._shift),
                        alt_down=bool(self._alt))
         if act is not None:
+            if act[0] == "text":
+                self._held.add(_key_id(key))
+                self._last_text = self.clock()
             self._submit(act)
 
     def on_release(self, key):
@@ -442,6 +476,11 @@ class Observer:
             self._mods.discard(n)
             self._shift.discard(n)
             self._alt.discard(n)
+            k = _key_id(key)
+            if k in self._held:
+                self._held.discard(k)
+                if not self._held:
+                    self._submit(("released",))     # every typing key is up: send waiting fixes
         except Exception as e:
             self.last_error = e
 
@@ -478,5 +517,8 @@ class Observer:
             t.saw_enter()
         elif kind == "call":
             act[1]()
+        elif kind == "released":
+            if hasattr(t, "flush_fixes"):
+                t.flush_fixes()
         else:
             t.reset()
