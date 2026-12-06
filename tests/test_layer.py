@@ -896,3 +896,16 @@ def test_shift_down_is_safe_while_the_hook_changes_mods():
     finally:
         stop.append(1)
         t.join(2)
+
+
+def test_readme_has_the_quick_guide_and_no_exam_mode():
+    import re
+    here = os.path.dirname(HERE)
+    text = open(os.path.join(here, "README.md"), encoding="utf-8").read()
+    for needle in ("Quick guide (Windows and Mac)", "pip install", "Ctrl + Shift + Y", "CHEATSHEET.md", "Turn it off"):
+        assert needle in text
+    assert not re.search(r"exam[_ ]mode", text, re.I)
+    d = os.path.join(here, "equatype_desktop")
+    for fn in os.listdir(d):
+        if fn.endswith((".py", ".json")):
+            assert not re.search(r"exam[_ ]mode", open(os.path.join(d, fn), encoding="utf-8").read(), re.I), fn

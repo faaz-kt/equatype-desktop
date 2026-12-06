@@ -242,7 +242,7 @@ class KeyboardApp:
         self._drag = None
         self.active = None         # the button the mouse is down on
         self.hover = None
-        self.cur_w = self.settings.width or self.m.width
+        self.cur_w = self._start_width(root)
         self._relayout_job = None
         self.units_shown = None
         self.root.title("EquaType")
@@ -284,6 +284,18 @@ class KeyboardApp:
             threading.Thread(target=self._poll_front, daemon=True).start()
             self.root.after(300, self._apply_front)
         self.root.after(250, self._tick)
+
+    def _start_width(self, root):
+        """Saved width, kept inside this size's minimum and the monitor it will open on."""
+        wanted = self.settings.width or self.m.width
+        try:
+            x = self.settings.x if self.settings.x is not None else 80
+            y = self.settings.y if self.settings.y is not None else 80
+            area = SC.work_area(x, y, wanted, 100)
+            max_w = (area[2] - area[0]) if area else root.winfo_screenwidth()
+        except Exception:
+            max_w = None
+        return U.fit_width(wanted, self.m.min_width, max_w)
 
     # --- fonts and colours -------------------------------------------------------------
     @staticmethod
@@ -597,6 +609,7 @@ class KeyboardApp:
             r = self.root
             if x is None:
                 x, y = r.winfo_rootx(), r.winfo_rooty()
+                self._chrome_px = self._chrome_height() + 2      # the real title bar, at any display scale
             self._rect = (x, y, max(r.winfo_width(), self.cur_w), max(r.winfo_height(), getattr(self, "_height", 0)))
         except tk.TclError:
             pass
@@ -842,9 +855,13 @@ class KeyboardApp:
 
     def toggle_layer(self):
         """The Σ Layer chip: same as the layer hotkey."""
-        if self.ctl.layer is not None:
-            self.ctl.layer.toggle()
-            self._layer_changed()
+        if self.ctl.layer is None:
+            # no key watcher (pynput missing or blocked): say so instead of doing nothing
+            self.note = "maths layer unavailable: the key watcher is not running (pip install pynput)"
+            self.refresh_status()
+            return
+        self.ctl.layer.toggle()
+        self._layer_changed()
 
     def _layer_changed(self):
         """The layer went on or off: show or hide the key legend on the keys."""
@@ -892,8 +909,7 @@ class KeyboardApp:
     # --- watching the world ----------------------------------------------------------------
     def own_window(self, x, y):
         """Called on the mouse-hook thread: reads only the cached rectangle, never Tk."""
-        rx, ry, rw, rh = getattr(self, "_rect", (0, 0, 0, 0))
-        return rx <= x < rx + rw and ry - 40 <= y < ry + rh       # 40: the title bar above
+        return U.in_own_window(getattr(self, "_rect", (0, 0, 0, 0)), getattr(self, "_chrome_px", 40), x, y)
 
     def start_observer(self):
         if self.observer is not None:

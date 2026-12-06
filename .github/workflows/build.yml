@@ -13,7 +13,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        include:
+          - os: windows-latest
+            zip: EquaType-windows.zip
+          - os: macos-latest          # Apple silicon (arm64)
+            zip: EquaType-mac-apple-silicon.zip
+            arch: arm64
+          - os: macos-15-intel        # Intel (x86_64)
+            zip: EquaType-mac-intel.zip
+            arch: x86_64
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -42,17 +50,22 @@ jobs:
           if ! kill -0 $pid 2>/dev/null; then echo "EquaType exited early"; exit 1; fi
           echo "EquaType alive after 6 s (pid $pid)"
           kill $pid
+      - name: Check the Mac app's CPU type
+        if: runner.os == 'macOS'
+        run: |
+          file dist/EquaType.app/Contents/MacOS/EquaType
+          file dist/EquaType.app/Contents/MacOS/EquaType | grep -q "${{ matrix.arch }}"
       - name: Package (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
-        run: Compress-Archive -Path dist/EquaType.exe -DestinationPath EquaType-windows.zip
+        run: Compress-Archive -Path dist/EquaType.exe -DestinationPath ${{ matrix.zip }}
       - name: Package (Mac)
         if: runner.os == 'macOS'
-        run: cd dist && ditto -c -k --sequesterRsrc --keepParent EquaType.app ../EquaType-mac.zip
+        run: cd dist && ditto -c -k --sequesterRsrc --keepParent EquaType.app ../${{ matrix.zip }}
       - uses: actions/upload-artifact@v4
         with:
-          name: EquaType-${{ runner.os }}
-          path: EquaType-*.zip
+          name: ${{ matrix.zip }}
+          path: ${{ matrix.zip }}
 
   release:
     needs: build
@@ -71,5 +84,5 @@ jobs:
           gh release delete preview --cleanup-tag -y || true
           gh release create preview out/*.zip --prerelease --target "${{ github.sha }}" \
             --title "EquaType preview" \
-            --notes "Preview builds (unsigned). Windows: unzip, run EquaType.exe (SmartScreen: More info, Run anyway). Mac (Apple silicon): unzip, move EquaType.app to Applications, open it, then System Settings > Privacy and Security > Open Anyway (macOS 14 and older: Control-click > Open); then allow EquaType under Accessibility and Input Monitoring and reopen it. See the README. Built from ${{ github.sha }}."
+            --notes "Preview builds (unsigned). Windows: unzip, run EquaType.exe (SmartScreen: More info, Run anyway). Mac: EquaType-mac-apple-silicon.zip for M1 and newer (About This Mac says Chip: Apple M...), EquaType-mac-intel.zip for Intel Macs (Processor: Intel). Unzip, move EquaType.app to Applications, open it, then System Settings > Privacy and Security > Open Anyway (macOS 14 and older: Control-click > Open); then allow EquaType under Accessibility and Input Monitoring and reopen it. See the README. Built from ${{ github.sha }}."
           gh release view preview --json assets --jq '.assets[]|"\(.name) \(.size)"'

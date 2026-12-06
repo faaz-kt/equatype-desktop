@@ -231,6 +231,26 @@ def clamp_in_area(x, y, w, h, area, chrome):
     return x, y
 
 
+def in_own_window(rect, chrome, x, y):
+    """Is the screen point (x, y) on our window? rect = (x, y, w, h) of the content (below the
+    title bar), chrome = the real title bar height. A click in Word just above the title bar
+    must NOT count as ours (it moves Word's cursor), so the allowance is the measured title bar,
+    not a fixed number."""
+    rx, ry, rw, rh = rect
+    return rx <= x < rx + rw and ry - chrome <= y < ry + rh
+
+
+def fit_width(wanted, min_w, max_w):
+    """The window width to start with: the saved one, but never narrower than this size's
+    minimum (a width saved at size S is too narrow for L) and never wider than the monitor it
+    opens on (a width saved on a big monitor that is no longer plugged in). The minimum wins
+    if the monitor is narrower than the minimum."""
+    w = int(wanted)
+    if max_w and max_w > 0:
+        w = min(w, int(max_w))
+    return max(w, int(min_w))
+
+
 def parse_geometry_pos(geo):
     """The x, y of a Tk geometry string: "860x400+80+600", "860x400+-1500+200" (a monitor to the
     left) or "+80+600". None if it has no position."""

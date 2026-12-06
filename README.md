@@ -3,6 +3,39 @@
 > This is the **Windows and Mac** version of EquaType, a maths keyboard that types equations into Microsoft Word (and plain Unicode or LaTeX everywhere else).
 > **Download:** see the [latest preview release](https://github.com/faaz-kt/equatype-desktop/releases/tag/preview).
 
+## Quick guide (Windows and Mac)
+
+1. Install Python 3.11 or newer from python.org (Windows: tick "Add python.exe to PATH" and keep tcl/tk ticked).
+2. Open a terminal in this folder and run: `pip install "pynput>=1.7.6"`
+3. Start it: `python -m equatype_desktop` (Windows, if `python` is not found: `py -m equatype_desktop`). A small keyboard window appears.
+4. **Mac only:** System Settings → Privacy & Security → **Accessibility** and **Input Monitoring**: add the program you started it from (Terminal or PyCharm), switch it on, then restart that program.
+5. In Word press **Alt + =** (Mac: **Ctrl + =**) to start an equation, then tap keys in the window. **next ⇥** jumps to the next box.
+6. Or type with your own keyboard: **Ctrl + Shift + Y** (Mac: Control, not Cmd) turns the maths layer on: **a** gives α, **p** gives π, **Shift + s** gives ∑, **]** is next box.
+7. **Turn it off:** press **Ctrl + Shift + Y** again. Off is the default at start. Turn it off before a password or a terminal. Ctrl/Alt/Cmd shortcuts are never touched.
+8. Every layer key is listed in [CHEATSHEET.md](CHEATSHEET.md). To stop the app, close its window.
+9. No installer or no Python? See section 1 below.
+10. Nobody has tried this in real Word or on a real Mac yet (see the next section). Please open an issue and say what you see.
+
+## What has and has not been checked
+
+Checked by automated tests (326 pass on Linux with Python 3.13 and the Java oracle built; 2 skip
+because tkinter and a desktop are missing in that box): every key's output against the Android
+code, the "next" logic, plain-text and LaTeX output, 41 real Word problems typed key by key into a
+**fake** text box, random key sequences, the layer logic, settings, and the window's geometry.
+On GitHub runners (Windows, macOS, Linux) the window opened and pressed every key, and real `pynput`
+typed into a real Tk text box.
+
+**Not checked by a person, or at all:**
+- Typing into real Word, PowerPoint or OneNote, on Windows or on a Mac (only a fake text box and a
+  Tk text box were used). That includes the Alt + = / Ctrl + = / build shortcuts.
+- Anything on a real Mac: the Accessibility and Input Monitoring steps, hiding letters while the
+  layer is on, the window staying out of Word's focus, Intel Macs, the unsigned app's first start.
+- Whether the window keeps the focus off Word on real Windows, several monitors, 125–150 % scaling.
+- Password fields and terminals (documented: turn the layer off; not detected by the app).
+
+
+## About the app
+
 A floating on-screen maths keyboard for **Windows and Mac**, ported from the Android app
 EquaType. You tap a key (an integral, a fraction, a matrix…) and it types the maths into
 whatever you are using:
@@ -20,14 +53,10 @@ Auto never picks LaTeX; choose that one yourself.
 Your normal keyboard still types the letters and numbers. EquaType Desktop only adds the maths
 keys, and it watches what you type so the **next** key knows where to jump.
 
-> Honest status: the typing logic is tested a lot (see "Tests" below). The pieces that need a
-> real screen have **not** been tried by a person yet: the window, real Word, and anything on a
-> Mac. 
-
 ## 1. Download the app (no Python needed)
 
-Open the **Releases** page of this repository and download the zip for your computer from the
-newest *preview* release. The apps are not signed (that costs money every year), so Windows and
+Open the [preview release](https://github.com/faaz-kt/equatype-desktop/releases/tag/preview) and
+download the zip for your computer. It is built by the `build.yml` workflow on every change and has never been run by a person. The apps are not signed (that costs money every year), so Windows and
 macOS warn you the first time. That is expected.
 
 **Windows** (`EquaType-windows.zip`)
@@ -39,8 +68,9 @@ macOS warn you the first time. That is expected.
 4. Nothing is installed. Your settings are kept in `%APPDATA%\EquaTypeDesktop`. To remove
    EquaType, delete the exe and that folder.
 
-**Mac** (`EquaType-mac.zip`, for Apple-silicon Macs: M1 and newer. On an older Intel Mac, use
-"Run from Python" below.)
+**Mac**: there are two zips. Apple menu → **About This Mac**: if it says **Chip: Apple M…**,
+download `EquaType-mac-apple-silicon.zip`; if it says **Processor: Intel**, download
+`EquaType-mac-intel.zip`.
 
 1. Double-click the zip to unpack it, then drag **EquaType.app** into your **Applications**
    folder.
@@ -60,7 +90,7 @@ macOS warn you the first time. That is expected.
 5. After downloading a newer version, remove the old EquaType from both permission lists
    (select it, click **−**) and add the new one, or the permissions will not work.
 
-## 2. Run from Python (for the code, or an Intel Mac)
+## 2. Run from Python (to work on the code)
 
 1. Install **Python 3.11 or newer** from python.org. On Windows, tick *"Add python.exe to PATH"*,
    and keep the *tcl/tk* option ticked (it is needed for the window). On a Mac, use the
@@ -117,7 +147,7 @@ normal letters.
 
 ## 4. The pages and extras
 
-Tabs along the top: **123**, **f(x)**, **∫ d/dx**, **[ ] Aᵀ**, **αβ**, **≤ ∈ ∀**, **m/s²**
+Nine tabs along the top: **123**, **f(x)**, **∫ d/dx**, **[ ] Aᵀ**, **αβ**, **≤ ∈ ∀**, **m/s²**
 (physics), **H₂O** (chemistry) and **πr²** (ready-made formulas).
 
 - **Matrix of any size:** on the matrix page tap **m×n…**. Pick the brackets in the top row
@@ -127,7 +157,7 @@ Tabs along the top: **123**, **f(x)**, **∫ d/dx**, **[ ] Aᵀ**, **αβ**, **�
 - **Formulas (πr²):** the chips along the top pick a group (Calc, Algebra, Lin alg, Trig,
   Physics, Chem). Tap a formula and it types in the current mode (Word, plain or LaTeX).
   **★** is *My formulas*: type something, tap **★ Save**, and it is kept (up to 7, between
-  sessions). Tap a saved one to type it; **hold it for about half a second to remove it**, and
+  sessions). Tap a saved one to type it; **hold it for about 0.6 seconds to remove it**, and
   **↶ Undo** brings the last removed one back. **Recent** lists what you used last.
 - **Chemistry:** on the **H₂O** page digits become subscripts by themselves after an element or
   bracket (H then 2 gives H₂). Turn **2nd** on before a digit to get a plain digit instead. This
@@ -179,7 +209,7 @@ back to the defaults. If EquaType ever fails to start, it shows the error and sa
 `crash.log` in the same folder. In `settings.json` you can also change the layer hotkey
 (`"layer_toggle"`, for example `"ctrl+shift+f9"`; Alt is not allowed), switch off Tab = next
 (`"layer_tab_next": false`), and on Windows only add a hold-to-use key (`"layer_hold"`:
-`"ctrl_r"`, `"caps_lock"` or `"menu"`): the layer is on only while you hold it.
+`"ctrl_r"`, `"caps_lock"` or `"menu"`; ignored on a Mac): the layer is on only while you hold it.
 
 ## Known limits
 
@@ -200,22 +230,21 @@ back to the defaults. If EquaType ever fails to start, it shows the error and sa
 - If Word runs "as administrator", EquaType must be started the same way, or Windows stops it
   from typing into Word.
 - On Linux the maths layer cannot hide a key: the letter appears and is replaced a moment later.
-- Untested by a person so far (please report what you see): typing into real Word on Windows
-  and on a Mac, the build shortcuts in real Word and PowerPoint, whether the window keeps the
-  focus off Word, and the window's placement on several monitors or at 125–150 % display
-  scaling.
+- Untested by a person so far (please report what you see): see "What has and has not been
+  checked" at the top.
 - On a Mac, the key-watching library (pynput) has a known rare crash on some newer macOS
   versions, sometimes set off by Caps Lock. If EquaType closes by itself, note what you
   pressed and report it; `crash.log` (see "Where settings are saved") may say more.
-- On Windows a rare dropped character has been seen in automated tests (well under 1 in 50
-  runs, not reproduced in 300 later runs). If a character goes missing, press reset.
+- On Windows one dropped character was seen once in an automated run and not reproduced in 300
+  later runs; the cause is unknown. If a character goes missing, press reset.
 
 ## Tests
 
     pip install pytest
     python -m pytest -q tests
 
-Many tests were also checked against the real Android code with Java; that part needs the private Android source, so here those tests are skipped (and say so). Everything else runs.
+Many tests were also checked against the real Android code with Java; that part needs the private Android source, so here those tests are skipped (and say so). Everything else runs. `test_gui_smoke.py` needs tkinter and `test_inject.py` needs `EQUATYPE_INJECT=1`,
+pynput and a desktop; otherwise they skip.
 
 What the tests cover:
 
@@ -229,8 +258,13 @@ What the tests cover:
 | `test_integration_features.py` | formulas (every group, ★ save / remove / undo, saved between sessions), the matrix picker, chemistry digits, the units strip, LaTeX mode, the build key, dragging, settings: all through the same controller the window uses |
 | `test_gui_smoke.py` | opens the real window and presses every key of every page in Word, plain and LaTeX mode, into a fake text box (real Word is not covered by any test); the formulas chips; the picker; the units strip; the long-press remove; the drag handle (needs tkinter, so it runs on the Windows, Mac and Linux GitHub runners, not in every dev setup) |
 | `test_fuzz.py`, `fuzz.py` | random key sequences (millions) check the model never drifts from the text |
+| `test_pages_vs_java.py`, `test_port_vs_java.py`, `test_typer_ports.py` | the pages, formulas, matrix picker, units and LaTeX against the Java code, and typing them end to end |
+| `test_grid_settings.py`, `test_ui_pure.py` | settings load/save, the window's grid, sizes, colours and next-key state, without Tk |
+| `test_inject.py` | real `pynput` typing into a real Tk text box (only with `EQUATYPE_INJECT=1`; this is what the GitHub injection workflow runs) |
+| `test_docs.py` | this README starts with the 10-line quick start, says what is unverified, and names only files that exist |
 | `test_repro.py` | one small test for each bug the fuzzer found |
 | `test_layer.py` | the Σ layer: the key map, the hotkey, what is hidden and typed on Windows, Mac and Linux, Shift held for a second sign |
+| `test_startup_safety.py` | starting without pynput fails soft; the saved window width is kept inside the minimum and the monitor (with a stand-in tkinter, so it runs without tkinter) |
 | `test_desync.py` | every key or click whose effect on the text is uncertain resets the keyboard's picture of the equation |
 
 Bigger runs:
@@ -239,7 +273,8 @@ Bigger runs:
     N=400000 python -m pytest -q tests/test_oracle_large.py
 
 On GitHub, `.github/workflows/tests.yml` runs the tests on Windows, macOS and Linux for every
-push to `main`.
+push to `main` (`typing.yml`, `screenshots.yml` and `build.yml` do
+the injection test, screenshots and the app build).
 
 ## Building the app yourself
 
@@ -248,3 +283,7 @@ push to `main`.
 
 This makes `dist/EquaType.exe` on Windows and `dist/EquaType.app` on a Mac (for the kind of Mac
 you build on). GitHub builds the same files for the release page.
+
+## License
+
+MIT, see [LICENSE](LICENSE).

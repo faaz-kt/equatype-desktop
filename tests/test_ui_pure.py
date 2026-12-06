@@ -369,3 +369,21 @@ def test_drag_can_reach_a_monitor_left_of_the_main_one():
     assert x == -1400
     x, _ = G.drag_position((100, 200), (500, 500), (-1000, 500), screen=(1920, 1080))
     assert x == 60 - 400                         # old two-number form: primary screen only
+
+
+# ---- starting width (S6 review) ---------------------------------------------------------------
+def test_fit_width_saved_width_is_kept_inside_minimum_and_monitor():
+    assert U.fit_width(860, 640, 1920) == 860
+    assert U.fit_width(520, 760, 1920) == 760          # saved at size S, now size L: too narrow
+    assert U.fit_width(5000, 640, 1366) == 1366        # saved on a big monitor, now a laptop
+    assert U.fit_width(5000, 760, 700) == 760          # monitor narrower than the minimum: minimum wins
+    assert U.fit_width(860, 640, None) == 860          # monitor unknown: unchanged
+
+
+def test_in_own_window_uses_the_measured_title_bar():
+    rect = (100, 200, 800, 300)                       # content below a title bar
+    assert U.in_own_window(rect, 32, 150, 180)        # on the title bar
+    assert not U.in_own_window(rect, 32, 150, 160)    # in Word, above the title bar: not ours
+    assert U.in_own_window(rect, 48, 150, 160)        # a taller title bar (150 % scale) is ours
+    assert not U.in_own_window(rect, 32, 99, 250) and not U.in_own_window(rect, 32, 900, 250)
+    assert U.in_own_window(rect, 32, 150, 499) and not U.in_own_window(rect, 32, 150, 500)
