@@ -12,6 +12,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -42,13 +43,18 @@ def expected(mode, steps):
 
 # ------------------------------------------------------------------ the target box
 
+TRACE = os.environ.get("INJECT_TRACE") == "1"     # diagnostics: key timeline of failed runs
+
+
 class Box:
     def __init__(self, tmp, name):
         self.out = os.path.join(tmp, name + ".out")
         self.ready = os.path.join(tmp, name + ".ready")
         self.stop = os.path.join(tmp, name + ".stop")
+        self.log = os.path.join(tmp, name + ".keys")
+        extra = ["--log", self.log] if TRACE else []
         self.proc = subprocess.Popen([sys.executable, BOX, "--out", self.out, "--ready", self.ready,
-                                      "--stop", self.stop, "--timeout", "90"],
+                                      "--stop", self.stop, "--timeout", "90"] + extra,
                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         t0 = time.time()
         while not os.path.exists(self.ready):
@@ -67,6 +73,12 @@ class Box:
         if not os.path.exists(self.out):
             return None
         return open(self.out, encoding="utf-8").read()
+
+    def keys(self):
+        try:
+            return open(self.log, encoding="utf-8").read().splitlines()
+        except OSError:
+            return []
 
 
 # ------------------------------------------------------------------ real runs
@@ -96,12 +108,34 @@ class Hub:
 
     def press(self, key):
         self.seen.append(key)
+        if TRACE:
+            trace("listener saw down %r" % (key,))
         if self.target is not None:
             self.target.on_press(key)
 
     def release(self, key):
         if self.target is not None:
             self.target.on_release(key)
+
+
+_TRACE = []
+
+
+def trace(msg):
+    _TRACE.append("%.4f %s %s" % (time.time(), threading.current_thread().name[:10], msg))
+
+
+def traced(obj, name):
+    """Wrap obj.name so each call is logged with its start and end time."""
+    fn = getattr(obj, name)
+
+    def wrap(*a, **k):
+        trace("%s%r start" % (name, a))
+        try:
+            return fn(*a, **k)
+        finally:
+            trace("%s end" % name)
+    setattr(obj, name, wrap)
 
 
 def settle(t=0.12):
@@ -112,7 +146,13 @@ def run_real(mode, steps, tmp, name, kb, hub):
     from equatype_desktop.output import Sender, Observer
     box = Box(tmp, name)
     sender = Sender()
+    if TRACE:
+        del _TRACE[:]
+        for n in ("key", "text"):
+            traced(sender, n)
     ty = Typer(sender, mode)
+    if TRACE:
+        traced(ty, "saw_text")
     obs = Observer(ty, sender)                         # the real Observer, fed by the real listener
     obs.start_worker()                                 # as in the app: work leaves the hook thread
     hub.target = obs
@@ -123,6 +163,8 @@ def run_real(mode, steps, tmp, name, kb, hub):
             if isinstance(st, str) and st.startswith("="):
                 for ch in st[1:]:
                     before = len(ty.eq.before)
+                    if TRACE:
+                        trace("raw type %r" % ch)
                     raw.type(ch)
                     t0 = time.time()
                     while time.time() - t0 < 2:        # wait for the listener to report it
@@ -139,11 +181,19 @@ def run_real(mode, steps, tmp, name, kb, hub):
     finally:
         hub.target = None
         obs.stop()
-    return box.text(), box.info
+    got = box.text()
+    timeline = sorted(_TRACE + ["%s box" % ln for ln in box.keys()]) if TRACE else []
+    return got, box.info, timeline
 
 
 HINT = {"darwin": "macOS needs Accessibility permission for the process that sends keys (not granted on this runner)",
         "win32": "this Windows session did not deliver synthetic keys to the window"}
+
+
+def start_load(n):
+    """Busy processes that keep the CPU loaded (a slow, busy machine is where races show)."""
+    code = "import time\nt=time.time()\nwhile time.time()-t<1500: pass"
+    return [subprocess.Popen([sys.executable, "-c", code]) for _ in range(n)]
 
 
 def preflight(kb, tmp, hub):
@@ -188,7 +238,11 @@ def main():
     rows.append({"name": "preflight: send keys into a Tk box", "status": pre["send"][0], "detail": pre["send"][1]})
     rows.append({"name": "preflight: listener sees keys", "status": pre["listen"][0], "detail": pre["listen"][1]})
     can_send = pre["send"][0] == "PASS"
+    only = [w for w in os.environ.get("INJECT_ONLY", "").split(",") if w]
+    hogs = start_load(int(os.environ.get("INJECT_LOAD", "0")))
     for i, (name, mode, steps) in enumerate(SCENARIOS):
+        if only and not any(w in name for w in only):
+            continue
         want = expected(mode, steps)
         if not can_send:
             rows.append({"name": name, "status": "BLOCKED", "expected": want,
@@ -197,16 +251,26 @@ def main():
         passed, first_bad = 0, None
         for r in range(repeat):
             say("scenario %d.%d: %s" % (i, r, name))
+            timeline = []
             try:
-                got, binfo = run_real(mode, steps, tmp, "s%d_%d" % (i, r), kb, hub)
+                got, binfo, timeline = run_real(mode, steps, tmp, "s%d_%d" % (i, r), kb, hub)
             except Exception as e:
                 got = "error: %r" % (e,)
             if got == want:
                 passed += 1
-            elif first_bad is None:
-                first_bad = got
+            else:
+                if first_bad is None:
+                    first_bad = got
+                if TRACE:
+                    say("FAILED run %d.%d: want %r got %r. Timeline:" % (i, r, want, got))
+                    for ln in timeline:
+                        print("    " + ln, flush=True)
         rows.append({"name": name, "status": "PASS" if passed == repeat else "FAIL", "expected": want,
                      "got": first_bad, "detail": "%d/%d runs matched" % (passed, repeat)})
+    for h in hogs:
+        h.kill()
+    if only:
+        return finish(rows, outdir)
     if can_send and pre["listen"][0] == "PASS":
         rows.append(own_keys_row(tmp, kb, hub))
     for name, steps, want in LAYER_ROWS:

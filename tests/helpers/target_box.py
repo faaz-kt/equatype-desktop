@@ -18,6 +18,7 @@ def main():
     ap.add_argument("--ready", required=True)
     ap.add_argument("--stop", required=True)
     ap.add_argument("--timeout", type=float, default=60)
+    ap.add_argument("--log", default=None, help="write every key event the box gets (diagnostics)")
     a = ap.parse_args()
 
     root = tk.Tk()
@@ -51,16 +52,38 @@ def main():
             pass
     root.update()
     deadline = time.time() + a.timeout
+    events = []
+    last_key = [time.time()]
+    stop_seen = [None]
+    box.bind("<Key>", lambda e: last_key.__setitem__(0, time.time()), add="+")
+    box.bind("<KeyRelease>", lambda e: last_key.__setitem__(0, time.time()), add="+")
+
+    if a.log:
+        def seen(e, kind):
+            events.append("%.4f %s keysym=%s char=%r text=%r" % (
+                time.time(), kind, e.keysym, e.char, box.get("1.0", "end-1c")))
+        box.bind("<KeyPress>", lambda e: seen(e, "down"), add="+")
+        box.bind("<KeyRelease>", lambda e: seen(e, "up"), add="+")
 
     def dump():
         with open(a.out, "w", encoding="utf-8") as f:
             f.write(box.get("1.0", "end-1c"))
+        if a.log:
+            with open(a.log, "w", encoding="utf-8") as f:
+                f.write("\n".join(events) + "\n")
 
     def poll():
-        if os.path.exists(a.stop) or time.time() > deadline:
-            dump()
-            root.destroy()
-            return
+        # On a busy machine keys can still be queued for this window when the stop file
+        # appears: keep taking them until the box has been quiet for a moment (at most 3 s).
+        now = time.time()
+        if stop_seen[0] is None and (os.path.exists(a.stop) or now > deadline):
+            stop_seen[0] = now
+        if stop_seen[0] is not None:
+            quiet = now - max(last_key[0], stop_seen[0]) > 0.3
+            if quiet or now - stop_seen[0] > 3:
+                dump()
+                root.destroy()
+                return
         root.after(50, poll)
 
     focused = root.focus_get() is box

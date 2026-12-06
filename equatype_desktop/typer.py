@@ -54,6 +54,12 @@ class Typer:
         self.eq = Equation(send, plain=(mode == "plain"), latex=(mode == "latex"))
         self.script = T.NONE
         self.pending = []
+        # Physical keys retyped in plain script mode (2 -> ²) wait here until the key has been
+        # released: only then is the key's own character surely in the document. Sending the
+        # Backspace any earlier can overtake that key (seen on Windows: x then 2 became ²2).
+        # The watcher turns this on (it sees releases); without it fixes are sent at once.
+        self.defer_fixes = False
+        self._fixes = []          # (raw char in the document, what it should be)
         self.page = None          # name of the page on screen (layout.PAGES), set by the window
         self.store = store        # formulas.FormulaStore, if the window keeps one
         self.front = None         # the app in front (its equation shortcuts), set by the controller
@@ -84,6 +90,7 @@ class Typer:
         self.eq.reset()
         self.script = T.NONE
         self.pending = []
+        self._fixes = []          # the cursor moved somewhere unknown: nothing left to fix
 
     def scripting(self):
         return self.plain and (self.script != T.NONE or bool(self.pending))
@@ -264,31 +271,78 @@ class Typer:
             return
         if self.plain and s == " " and self.scripting():
             self._end_script()            # a space ends a power or subscript, as the on-screen Space does
+        mapped = s
         if self.plain and self.script != T.NONE:
             mapped = T.map_script(s, self.script)
-            if mapped != s:
+        if mapped != s or self._fixes:
+            if not self.defer_fixes:
                 self.send.key("backspace", 1)
                 self.send.text(mapped)
-                self.eq.saw_text(mapped)
-                return
+            else:
+                # Keys typed after one still waiting are in the document after it: they join
+                # the queue so the Backspaces count them too.
+                self._fixes.append((s, mapped))
+            self.eq.saw_text(mapped)
+            return
         self.eq.saw_text(s)
+
+    def set_defer_fixes(self, on):
+        self.defer_fixes = bool(on)
+        if not on:
+            self.flush_fixes()
+
+    def flush_fixes(self):
+        """Every key is up: the raw characters are in the document. Replace them."""
+        fixes, self._fixes = self._fixes, []
+        if any(raw != out for raw, out in fixes):
+            self.send.key("backspace", len(fixes))
+            self.send.text("".join(out for _, out in fixes))
+
+    def has_fixes(self):
+        return bool(self._fixes)
+
+    def _abandon_fixes(self):
+        """The cursor moves before the fixes could be sent: leave the raw characters, and make
+        the picture say so."""
+        fixes, self._fixes = self._fixes, []
+        if fixes:
+            n = len("".join(out for _, out in fixes))
+            self.eq.before = self.eq.before[:len(self.eq.before) - n] + "".join(raw for raw, _ in fixes)
 
     @_locked
     def saw_backspace(self):
+        if self._fixes:
+            self._fixes.pop()     # the physical Backspace removed the last raw character
         self.eq.saw_backspace()
 
     @_locked
     def saw_left(self):
+        self._abandon_fixes()
         self.eq.saw_left()
 
     @_locked
     def saw_right(self):
+        self._abandon_fixes()
         self.eq.saw_right()
 
     @_locked
     def saw_enter(self):
         self.reset()
 
+
+def _flush_first(fn):
+    """A method that types: any fix still waiting goes out first, so the document matches."""
+    @functools.wraps(fn)
+    def run(self, *a, **kw):
+        if self._fixes:
+            self.flush_fixes()
+        return fn(self, *a, **kw)
+    return run
+
+
+for _name in ("press", "type_out", "type_latex", "chem_digit", "insert_formula", "next", "unit",
+              "new_equation"):
+    setattr(Typer, _name, _flush_first(vars(Typer)[_name]))
 
 # Every public method runs under the lock (the window and the key watcher are different threads).
 for _name, _fn in list(vars(Typer).items()):
